@@ -11,6 +11,7 @@ import {
   Play,
   Home,
   Swords,
+  Lock,
 } from 'lucide-react';
 import { sounds } from '../game/audio';
 
@@ -20,6 +21,8 @@ interface MatchEndVoteModalProps {
   isSyncingScore: boolean;
   syncStatusText: string;
   syncedRank: number | null;
+  requiresAuthToRank?: boolean;
+  onOpenAuthModal?: () => void;
   leaderboardData: LeaderboardData;
   onDeployNext: (mapId: MapId, gameMode: GameMode) => void;
   onOpenLeaderboard: () => void;
@@ -32,6 +35,8 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
   isSyncingScore,
   syncStatusText,
   syncedRank,
+  requiresAuthToRank = false,
+  onOpenAuthModal,
   leaderboardData,
   onDeployNext,
   onOpenLeaderboard,
@@ -76,27 +81,44 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
             </div>
           </div>
 
-          {/* Persistent Sync Pill */}
+          {/* Persistent Sync Pill / Auth Gate */}
           <div
             className={`px-3.5 py-2 rounded-xl border flex items-center gap-2 text-xs font-mono ${
               isSyncingScore
                 ? 'bg-sky-950/60 border-sky-500/50 text-sky-300'
+                : requiresAuthToRank
+                ? 'bg-amber-950/60 border-amber-500/60 text-amber-200'
                 : 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
             }`}
           >
             {isSyncingScore ? (
               <RefreshCw className="w-4 h-4 animate-spin text-sky-400" />
+            ) : requiresAuthToRank ? (
+              <Lock className="w-4 h-4 text-amber-400 shrink-0" />
             ) : (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
             )}
             <div className="flex flex-col">
               <span className="font-bold uppercase">
-                {isSyncingScore ? 'SYNCING SCORE...' : 'SCORE SYNCED'}
+                {isSyncingScore
+                  ? 'SYNCING SCORE...'
+                  : requiresAuthToRank
+                  ? 'GUEST RUN (UNRANKED)'
+                  : 'SCORE SYNCED'}
               </span>
               <span className="text-[10px] text-slate-300">
                 {syncedRank ? `Weekly Rank #${syncedRank}` : syncStatusText}
               </span>
             </div>
+            {requiresAuthToRank && onOpenAuthModal && (
+              <button
+                type="button"
+                onClick={onOpenAuthModal}
+                className="ml-2 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-black text-[10px] uppercase cursor-pointer shrink-0"
+              >
+                SIGN IN TO RANK
+              </button>
+            )}
           </div>
         </div>
 

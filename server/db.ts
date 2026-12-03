@@ -36,35 +36,143 @@ export interface PlayerProfile {
   bountyTimeoutUntil?: number;
 }
 
-export function sanitizeProfileForClient(profile: PlayerProfile): Omit<PlayerProfile, 'passcodeHash'> & { hasPasscode: boolean } {
-  const { passcodeHash, ...safeProfile } = profile;
-  return {
-    ...safeProfile,
-    hasPasscode: Boolean(passcodeHash),
-  };
-}
-
-function hashPasscode(passcode: string): string {
+function hashSecret(secret: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(passcode, salt, 64).toString('hex');
+  const derived = crypto.scryptSync(secret, salt, 64).toString('hex');
   return `scrypt:${salt}:${derived}`;
 }
 
-function verifyPasscode(passcode: string, storedHash: string): boolean {
+function verifySecret(secret: string, storedHash: string): boolean {
   if (!storedHash) return false;
   if (storedHash.startsWith('scrypt:')) {
     const parts = storedHash.split(':');
     if (parts.length !== 3) return false;
     const [, salt, hexDigest] = parts;
-    const derived = crypto.scryptSync(passcode, salt, 64);
+    const derived = crypto.scryptSync(secret, salt, 64);
     const expected = Buffer.from(hexDigest, 'hex');
     if (derived.length !== expected.length) return false;
     return crypto.timingSafeEqual(derived, expected);
   }
-  // Legacy plaintext compatibility fallback (re-hashed on login)
-  const a = Buffer.from(passcode);
+  const a = Buffer.from(secret);
   const b = Buffer.from(storedHash);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function unpackCredentialHashes(raw?: string): { pinHash?: string; recoveryHash?: string } {
+  if (!raw) return {};
+  if (raw.startsWith('v2|')) {
+    const parts = raw.split('|');
+    return {
+      pinHash: parts[1] || undefined,
+      recoveryHash: parts[2] || undefined,
+    };
+  }
+  return { pinHash: raw };
+}
+
+function packCredentialHashes(pinHash?: string, recoveryHash?: string): string | undefined {
+  if (!pinHash && !recoveryHash) return undefined;
+  return `v2|${pinHash || ''}|${recoveryHash || ''}`;
+}
+
+function generateRecoveryKey(): string {
+  const raw = crypto.randomBytes(6).toString('hex').toUpperCase();
+  return `KZ-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+}
+
+function normalizeRecoveryKey(raw: string): string {
+  return raw.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+}
+
+const SESSION_SIGNING_SECRET =
+  process.env.AUTH_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+
+export function signSessionToken(callsign: string): string {
+  const now = Date.now();
+  const payload = {
+    sub: callsign.trim().toUpperCase(),
+    iat: now,
+    exp: now + 7 * 24 * 60 * 60 * 1000,
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+  return `${payloadB64}.${sigB64}`;
+}
+
+export function verifySessionToken(token?: string | null): { callsign: string } | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .update(payloadB64)
+    .digest('base64url');
+
+  const sigBuf = Buffer.from(sigB64);
+  const expectedBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf-8'));
+    if (!parsed || typeof parsed.sub !== 'string' || typeof parsed.exp !== 'number') {
+      return null;
+    }
+    if (parsed.exp <= Date.now()) return null;
+    return { callsign: parsed.sub.toUpperCase() };
+  } catch {
+    return null;
+  }
+}
+
+export function isValidOperativeCallsign(raw: string): { valid: boolean; reason?: string; callsign: string } {
+  const callsign = (raw || '').trim().toUpperCase();
+  if (!/^[A-Z0-9_-]{3,16}$/.test(callsign)) {
+    return {
+      valid: false,
+      callsign,
+      reason: 'Callsign must be 3–16 characters (letters, numbers, _ or - only).',
+    };
+  }
+  if (isBotPlayer(callsign)) {
+    return {
+      valid: false,
+      callsign,
+      reason: 'Reserved bot callsigns are not permitted.',
+    };
+  }
+  if (
+    callsign.startsWith('GUEST_') ||
+    callsign.startsWith('GUEST-') ||
+    callsign.startsWith('AGENT_') ||
+    callsign.startsWith('AGENT-')
+  ) {
+    return {
+      valid: false,
+      callsign,
+      reason: 'Choose a personal callsign (GUEST / AGENT prefixes are reserved for unranked guest play).',
+    };
+  }
+  return { valid: true, callsign };
+}
+
+export function sanitizeProfileForClient(
+  profile: PlayerProfile
+): Omit<PlayerProfile, 'passcodeHash'> & { hasPasscode: boolean; hasRecoveryKey: boolean } {
+  const { passcodeHash, ...safeProfile } = profile;
+  const { pinHash, recoveryHash } = unpackCredentialHashes(passcodeHash);
+  return {
+    ...safeProfile,
+    hasPasscode: Boolean(pinHash),
+    hasRecoveryKey: Boolean(recoveryHash),
+  };
 }
 
 // On Vercel Serverless, process.cwd() is read-only; only /tmp is writable.
@@ -187,33 +295,46 @@ function persistLeaderboardToDisk() {
   }
 }
 
-export function getDatabaseStatus() {
+/**
+ * Fetch an existing saved profile if one exists (without creating a blank persisted record).
+ */
+export async function findExistingProfile(callsign: string): Promise<PlayerProfile | null> {
+  const key = (callsign || '').trim().toLowerCase();
+  if (!key) return null;
+
   const sb = initSupabase();
-  const { keyType } = getSupabaseKeyInfo();
-  const isVercel = Boolean(process.env.VERCEL);
-  return {
-    provider: sb ? 'supabase' : isVercel ? 'ephemeral_tmp' : 'local_persistent',
-    isSupabaseConnected: !!sb,
-    isVercelEnvironment: isVercel,
-    supabaseUrl: process.env.SUPABASE_URL ? 'Configured' : 'Not Set',
-    keyType: sb ? keyType : 'none',
-    keyTypeDescription: keyType === 'service_role'
-      ? 'Service Role Key (Server Admin Bypass for Vercel Serverless)'
-      : keyType === 'anon'
-      ? 'Anon Key (Public - Uses RLS Policies)'
-      : keyType === 'custom'
-      ? 'Custom Key (SUPABASE_KEY)'
-      : isVercel
-      ? 'Not Set (Add SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY in Vercel Env Vars)'
-      : 'None (Local persistent storage active)',
-    cachedProfilesCount: playerProfilesCache.size,
-    leaderboardEntriesCount: {
-      thisWeek: leaderboardCache.thisWeek?.length || 0,
-      allTime: leaderboardCache.allTime?.length || 0,
-      lastWeek: leaderboardCache.lastWeek?.length || 0,
-      daily: leaderboardCache.daily?.length || 0,
-    },
-  };
+  if (sb) {
+    try {
+      const { data, error } = await sb
+        .from('player_profiles')
+        .select('*')
+        .eq('callsign', key)
+        .maybeSingle();
+
+      if (!error && data) {
+        const profile: PlayerProfile = {
+          callsign: data.callsign,
+          tokens: data.tokens ?? 500,
+          kills: data.kills ?? 0,
+          deaths: data.deaths ?? 0,
+          wins: data.wins ?? 0,
+          matches: data.matches ?? 0,
+          highScore: data.high_score ?? 0,
+          unlockedItems: Array.isArray(data.unlocked_items) ? data.unlocked_items : ['frag_grenade'],
+          equippedHero: (data.equipped_hero as HeroId) || 'assault',
+          teleportCharges: data.teleport_charges ?? 5,
+          passcodeHash: data.passcode_hash || undefined,
+          updatedAt: data.updated_at ? new Date(data.updated_at).getTime() : Date.now(),
+        };
+        playerProfilesCache.set(key, profile);
+        return profile;
+      }
+    } catch (err) {
+      console.warn('[Database] Profile lookup error:', err);
+    }
+  }
+
+  return playerProfilesCache.get(key) || null;
 }
 
 /**
@@ -244,6 +365,8 @@ export async function getPlayerProfile(callsign: string): Promise<PlayerProfile>
           highScore: data.high_score ?? 0,
           unlockedItems: Array.isArray(data.unlocked_items) ? data.unlocked_items : [],
           equippedHero: (data.equipped_hero as HeroId) || 'assault',
+          teleportCharges: data.teleport_charges ?? 5,
+          passcodeHash: data.passcode_hash || undefined,
           updatedAt: data.updated_at ? new Date(data.updated_at).getTime() : Date.now(),
         };
       }
@@ -295,16 +418,15 @@ export async function getPlayerProfile(callsign: string): Promise<PlayerProfile>
 
   if (profile) {
     playerProfilesCache.set(key, profile);
-    persistProfilesToDisk();
     return profile;
   }
 
-  // Fallback to cache/local persistent storage
+  // Fallback to cache or ephemeral default (do NOT persist unauthenticated guest lookups)
   profile = playerProfilesCache.get(key);
   if (!profile) {
     profile = {
       callsign: callsign.trim() || 'Agent',
-      tokens: 500, // Default starting combat tokens
+      tokens: 500,
       kills: 0,
       deaths: 0,
       wins: 0,
@@ -315,8 +437,6 @@ export async function getPlayerProfile(callsign: string): Promise<PlayerProfile>
       teleportCharges: 5,
       updatedAt: Date.now(),
     };
-    playerProfilesCache.set(key, profile);
-    persistProfilesToDisk();
   }
   if (typeof profile.teleportCharges !== 'number') {
     profile.teleportCharges = 5;
@@ -345,6 +465,7 @@ export async function savePlayerProfile(profile: Partial<PlayerProfile> & { call
     equippedHero: profile.equippedHero || existing.equippedHero,
     teleportCharges: profile.teleportCharges !== undefined ? profile.teleportCharges : (existing.teleportCharges ?? 5),
     bountyTimeoutUntil: profile.bountyTimeoutUntil !== undefined ? profile.bountyTimeoutUntil : existing.bountyTimeoutUntil,
+    passcodeHash: profile.passcodeHash !== undefined ? profile.passcodeHash : existing.passcodeHash,
     updatedAt: Date.now(),
   };
 
@@ -366,6 +487,8 @@ export async function savePlayerProfile(profile: Partial<PlayerProfile> & { call
           high_score: updated.highScore,
           unlocked_items: updated.unlockedItems,
           equipped_hero: updated.equippedHero,
+          teleport_charges: updated.teleportCharges ?? 5,
+          passcode_hash: updated.passcodeHash,
           updated_at: new Date().toISOString(),
         },
         { onConflict: 'callsign' }
@@ -688,62 +811,6 @@ export async function recordMatchScore(entry: {
 
   return getLeaderboard();
 }
-
-export const SUPABASE_SQL_SCHEMA = `
--- Supabase Schema for Omega Killzone Zero
--- Run this in your Supabase SQL Editor:
-
-create table if not exists player_profiles (
-  callsign text primary key,
-  tokens integer default 500,
-  kills integer default 0,
-  deaths integer default 0,
-  wins integer default 0,
-  matches integer default 0,
-  high_score integer default 0,
-  unlocked_items text[] default '{"frag_grenade"}',
-  equipped_hero text default 'assault',
-  teleport_charges integer default 5,
-  passcode_hash text,
-  updated_at timestamp with time zone default timezone('utc'::text, now())
-);
-
-create table if not exists leaderboard_entries (
-  id text primary key,
-  name text not null,
-  score integer not null,
-  kills integer not null,
-  deaths integer default 0,
-  wins integer default 0,
-  kd text not null,
-  hero_id text not null,
-  category text not null default 'thisWeek',
-  badge text,
-  title text,
-  created_at timestamp with time zone default timezone('utc'::text, now())
-);
-
--- Enable Row Level Security (optional / public read for tournament leaderboards)
-alter table player_profiles enable row level security;
-alter table leaderboard_entries enable row level security;
-
-create policy "Allow all operations for backend service" on player_profiles for all using (true);
-create policy "Allow all operations for backend service" on leaderboard_entries for all using (true);
-
--- Sectors Table (Supports custom game server sectors from your existing Supabase project)
-create table if not exists sectors (
-  id text primary key,
-  name text not null,
-  region text default 'us-east',
-  mode text default 'ffa',
-  max_players integer default 10,
-  description text,
-  is_active boolean default true,
-  created_at timestamp with time zone default timezone('utc'::text, now())
-);
-alter table sectors enable row level security;
-create policy "Allow all operations for backend service" on sectors for all using (true);
-`;
 
 export interface SectorRecord {
   id: string;
@@ -1238,125 +1305,6 @@ export async function claimMmoBounty(params: {
   return false;
 }
 
-/**
- * =========================================================================
- * SECTOR 8 DEDICATED LEADERBOARD GROUP
- * - Tables:
- *    sector8_leaderboard_alltime
- *    sector8_leaderboard_weekly
- *    sector8_leaderboard_daily
- *    sector8_last_week_winners
- * - user_id is the player username in the game and across all sectors.
- * - Bots are NEVER present on the leaderboard!
- * =========================================================================
- */
-
-export const SECTOR8_SQL_MIGRATION = `-- =========================================================================
--- SECTOR 8 DEDICATED LEADERBOARD GROUP MIGRATIONS (OMEGA KILLZONE 0)
--- Dedicated tournament tables specifically for Sector 8.
--- Note: user_id becomes the player username in the game and across all sectors.
--- Bots are never present on the leaderboard.
--- Run this in your Supabase SQL Editor:
--- =========================================================================
-
--- 1. Sector 8 All-Time Leaderboard
-create table if not exists sector8_leaderboard_alltime (
-  user_id text primary key, -- Player username in the game and across all sectors
-  username text not null,
-  hero_id text default 'assault',
-  kills integer default 0,
-  deaths integer default 0,
-  wins integer default 0,
-  matches integer default 0,
-  score integer default 0,
-  all_time_points integer default 0,
-  war_points integer default 0,
-  kd numeric(5,2) default 0.00,
-  level integer default 1,
-  badge text,
-  title text default 'Sector 8 Veteran',
-  last_active timestamp with time zone default timezone('utc'::text, now()),
-  updated_at timestamp with time zone default timezone('utc'::text, now())
-);
-
--- 2. Sector 8 Weekly Tournament Leaderboard
-create table if not exists sector8_leaderboard_weekly (
-  user_id text primary key, -- Player username
-  username text not null,
-  hero_id text default 'assault',
-  kills integer default 0,
-  deaths integer default 0,
-  wins integer default 0,
-  matches integer default 0,
-  weekly_points integer default 0,
-  score integer default 0,
-  kd numeric(5,2) default 0.00,
-  level integer default 1,
-  badge text,
-  week_key text,
-  updated_at timestamp with time zone default timezone('utc'::text, now())
-);
-
--- 3. Sector 8 Daily Combat Cycle Leaderboard
-create table if not exists sector8_leaderboard_daily (
-  user_id text primary key, -- Player username
-  username text not null,
-  hero_id text default 'assault',
-  kills integer default 0,
-  deaths integer default 0,
-  wins integer default 0,
-  daily_points integer default 0,
-  score integer default 0,
-  kd numeric(5,2) default 0.00,
-  level integer default 1,
-  badge text,
-  day_key text,
-  updated_at timestamp with time zone default timezone('utc'::text, now())
-);
-
--- 4. Sector 8 Last Week Winners Archive
-create table if not exists sector8_last_week_winners (
-  id bigserial primary key,
-  user_id text not null, -- Player username
-  username text not null,
-  hero_id text default 'assault',
-  rank integer not null,
-  points integer not null,
-  kills integer default 0,
-  deaths integer default 0,
-  wins integer default 0,
-  kd numeric(5,2) default 0.00,
-  level integer default 1,
-  badge text default 'SECTOR 8 ACE',
-  week_key text,
-  created_at timestamp with time zone default timezone('utc'::text, now())
-);
-
--- Row Level Security & Access Policies
-alter table sector8_leaderboard_alltime enable row level security;
-alter table sector8_leaderboard_weekly enable row level security;
-alter table sector8_leaderboard_daily enable row level security;
-alter table sector8_last_week_winners enable row level security;
-
-create policy "Allow all read operations" on sector8_leaderboard_alltime for select using (true);
-create policy "Allow all write operations" on sector8_leaderboard_alltime for all using (true);
-
-create policy "Allow all read operations" on sector8_leaderboard_weekly for select using (true);
-create policy "Allow all write operations" on sector8_leaderboard_weekly for all using (true);
-
-create policy "Allow all read operations" on sector8_leaderboard_daily for select using (true);
-create policy "Allow all write operations" on sector8_leaderboard_daily for all using (true);
-
-create policy "Allow all read operations" on sector8_last_week_winners for select using (true);
-create policy "Allow all write operations" on sector8_last_week_winners for all using (true);
-
--- High-Performance Indexes
-create index if not exists idx_s8_alltime_score on sector8_leaderboard_alltime (score desc);
-create index if not exists idx_s8_weekly_pts on sector8_leaderboard_weekly (weekly_points desc);
-create index if not exists idx_s8_daily_pts on sector8_leaderboard_daily (daily_points desc);
-create index if not exists idx_s8_lww_rank on sector8_last_week_winners (rank asc);
-`;
-
 // Initial human-only fallback cache for Sector 8 (Bots are strictly excluded!)
 const sector8DefaultCache: LeaderboardData = {
   daily: [],
@@ -1621,90 +1569,12 @@ export async function recordSector8MatchScore(entry: {
   }
 }
 
-/**
- * Direct Operative Authentication & Supabase Linker.
- * Guarantees serious persistence, identity integrity, and full transparency.
- */
-export async function authenticatePlayer(
-  callsign: string,
-  passcode?: string
-): Promise<{ success: boolean; profile?: ReturnType<typeof sanitizeProfileForClient>; error?: string; isNew?: boolean; token?: string }> {
-  if (!callsign || !callsign.trim()) {
-    return { success: false, error: 'Operative callsign cannot be empty.' };
-  }
-
-  const clean = callsign.trim().slice(0, 16);
-  const key = clean.toLowerCase();
-  const sb = initSupabase();
-  let profile = playerProfilesCache.get(key);
-
-  if (sb) {
-    try {
-      const { data, error } = await sb
-        .from('player_profiles')
-        .select('*')
-        .ilike('callsign', clean)
-        .maybeSingle();
-
-      if (!error && data) {
-        profile = {
-          callsign: data.callsign,
-          tokens: data.tokens ?? 500,
-          kills: data.kills ?? 0,
-          deaths: data.deaths ?? 0,
-          wins: data.wins ?? 0,
-          matches: data.matches ?? 0,
-          highScore: data.high_score ?? 0,
-          unlockedItems: data.unlocked_items || ['frag_grenade'],
-          equippedHero: data.equipped_hero || 'assault',
-          teleportCharges: data.teleport_charges ?? 5,
-          passcodeHash: data.passcode_hash,
-          updatedAt: new Date(data.updated_at || Date.now()).getTime(),
-        };
-        playerProfilesCache.set(key, profile);
-      }
-    } catch (err) {
-      console.warn('[Database] Could not fetch profile during auth:', err);
-    }
-  }
-
-  if (profile && profile.passcodeHash) {
-    if (!passcode || !passcode.trim()) {
-      return { success: false, error: 'This callsign is secured with an operative PIN. Please enter your PIN.' };
-    }
-    if (!verifyPasscode(passcode.trim(), profile.passcodeHash)) {
-      return { success: false, error: 'Incorrect operative access PIN for this callsign.' };
-    }
-    // Transparently upgrade any legacy unhashed PIN to salted scrypt
-    if (!profile.passcodeHash.startsWith('scrypt:')) {
-      profile.passcodeHash = hashPasscode(passcode.trim());
-    }
-  }
-
-  let isNew = false;
-  if (!profile) {
-    isNew = true;
-    profile = {
-      callsign: clean,
-      tokens: 500,
-      kills: 0,
-      deaths: 0,
-      wins: 0,
-      matches: 0,
-      highScore: 0,
-      unlockedItems: ['frag_grenade'],
-      equippedHero: 'assault',
-      teleportCharges: 5,
-      passcodeHash: passcode && passcode.trim() ? hashPasscode(passcode.trim()) : undefined,
-      updatedAt: Date.now(),
-    };
-  } else if (passcode && passcode.trim() && !profile.passcodeHash) {
-    profile.passcodeHash = hashPasscode(passcode.trim());
-  }
-
+export async function persistProfileCredentials(profile: PlayerProfile): Promise<void> {
+  const key = profile.callsign.trim().toLowerCase();
   playerProfilesCache.set(key, profile);
   persistProfilesToDisk();
 
+  const sb = initSupabase();
   if (sb) {
     try {
       await sb.from('player_profiles').upsert(
@@ -1725,32 +1595,214 @@ export async function authenticatePlayer(
         { onConflict: 'callsign' }
       );
     } catch (err) {
-      console.warn('[Database] Could not sync authenticated profile to Supabase:', err);
+      console.warn('[Database] Could not sync authenticated profile:', err);
     }
   }
-
-  const token = `auth_${crypto.randomBytes(24).toString('hex')}`;
-  return { success: true, profile: sanitizeProfileForClient(profile), isNew, token };
 }
 
 /**
- * Inspects live Supabase configuration and connectivity status.
+ * Register a new PIN-protected Operative Callsign (or secure a legacy PIN-less record).
+ * Generates a one-time Recovery Key stored as a salted scrypt hash.
  */
-export function getSupabaseConfigStatus(): {
-  connected: boolean;
-  hasUrl: boolean;
-  hasKey: boolean;
-  urlPreview?: string;
-  provider: string;
-} {
-  const url = process.env.SUPABASE_URL;
-  const { key } = getSupabaseKeyInfo();
+export async function registerOperative(
+  rawCallsign: string,
+  rawPasscode?: string
+): Promise<{
+  success: boolean;
+  profile?: ReturnType<typeof sanitizeProfileForClient>;
+  recoveryKey?: string;
+  token?: string;
+  isNew?: boolean;
+  error?: string;
+}> {
+  const check = isValidOperativeCallsign(rawCallsign);
+  if (!check.valid) {
+    return { success: false, error: check.reason };
+  }
+
+  const passcode = typeof rawPasscode === 'string' ? rawPasscode.trim() : '';
+  if (passcode.length < 4 || passcode.length > 24) {
+    return { success: false, error: 'Access PIN must be 4–24 characters.' };
+  }
+
+  const existing = await findExistingProfile(check.callsign);
+  if (existing) {
+    const { pinHash } = unpackCredentialHashes(existing.passcodeHash);
+    if (pinHash) {
+      return {
+        success: false,
+        error: `Callsign [${check.callsign}] is already claimed. Switch to Sign In and enter its PIN.`,
+      };
+    }
+  }
+
+  const recoveryKey = generateRecoveryKey();
+  const packedHash = packCredentialHashes(
+    hashSecret(passcode),
+    hashSecret(normalizeRecoveryKey(recoveryKey))
+  );
+
+  const profile: PlayerProfile = existing
+    ? {
+        ...existing,
+        callsign: check.callsign,
+        passcodeHash: packedHash,
+        updatedAt: Date.now(),
+      }
+    : {
+        callsign: check.callsign,
+        tokens: 500,
+        kills: 0,
+        deaths: 0,
+        wins: 0,
+        matches: 0,
+        highScore: 0,
+        unlockedItems: ['frag_grenade'],
+        equippedHero: 'assault',
+        teleportCharges: 5,
+        passcodeHash: packedHash,
+        updatedAt: Date.now(),
+      };
+
+  await persistProfileCredentials(profile);
+  const token = signSessionToken(check.callsign);
+
   return {
-    connected: Boolean(url && key),
-    hasUrl: Boolean(url),
-    hasKey: Boolean(key),
-    urlPreview: url ? `${url.slice(0, 16)}...` : undefined,
-    provider: url && key ? 'Supabase PostgreSQL Cloud' : process.env.VERCEL ? 'Vercel /tmp Ephemeral Cache (Add Supabase Env Vars)' : 'Local Persistent Store (Fallback Active)',
+    success: true,
+    profile: sanitizeProfileForClient(profile),
+    recoveryKey,
+    token,
+    isNew: !existing,
+  };
+}
+
+/**
+ * Sign in to an existing PIN-protected Operative Callsign.
+ */
+export async function loginOperative(
+  rawCallsign: string,
+  rawPasscode?: string
+): Promise<{
+  success: boolean;
+  profile?: ReturnType<typeof sanitizeProfileForClient>;
+  token?: string;
+  recoveryKey?: string;
+  error?: string;
+}> {
+  const check = isValidOperativeCallsign(rawCallsign);
+  if (!check.valid) {
+    return { success: false, error: check.reason };
+  }
+
+  const passcode = typeof rawPasscode === 'string' ? rawPasscode.trim() : '';
+  if (!passcode || passcode.length < 4) {
+    return { success: false, error: 'Please enter your Access PIN (minimum 4 characters).' };
+  }
+
+  const profile = await findExistingProfile(check.callsign);
+  if (!profile) {
+    return {
+      success: false,
+      error: `Operative [${check.callsign}] not found. Switch to "Create Operative" to claim this callsign.`,
+    };
+  }
+
+  const { pinHash, recoveryHash } = unpackCredentialHashes(profile.passcodeHash);
+  if (!pinHash) {
+    return {
+      success: false,
+      error: `Callsign [${check.callsign}] has no PIN set yet. Switch to "Create Operative" to lock it with a PIN.`,
+    };
+  }
+
+  if (!verifySecret(passcode, pinHash)) {
+    return { success: false, error: 'Incorrect Access PIN for this callsign.' };
+  }
+
+  // Upgrade legacy PINs and issue a recovery key if missing
+  let rotatedRecoveryKey: string | undefined;
+  let needsSave = false;
+  let nextPinHash = pinHash;
+  let nextRecoveryHash = recoveryHash;
+
+  if (!pinHash.startsWith('scrypt:')) {
+    nextPinHash = hashSecret(passcode);
+    needsSave = true;
+  }
+  if (!recoveryHash) {
+    rotatedRecoveryKey = generateRecoveryKey();
+    nextRecoveryHash = hashSecret(normalizeRecoveryKey(rotatedRecoveryKey));
+    needsSave = true;
+  }
+
+  if (needsSave) {
+    profile.passcodeHash = packCredentialHashes(nextPinHash, nextRecoveryHash);
+    profile.updatedAt = Date.now();
+    await persistProfileCredentials(profile);
+  }
+
+  const token = signSessionToken(profile.callsign);
+  return {
+    success: true,
+    profile: sanitizeProfileForClient(profile),
+    token,
+    recoveryKey: rotatedRecoveryKey,
+  };
+}
+
+/**
+ * Reset a forgotten Access PIN using the one-time Recovery Key and rotate a fresh Recovery Key.
+ */
+export async function resetOperativePin(
+  rawCallsign: string,
+  rawRecoveryKey: string,
+  rawNewPasscode: string
+): Promise<{
+  success: boolean;
+  profile?: ReturnType<typeof sanitizeProfileForClient>;
+  recoveryKey?: string;
+  token?: string;
+  error?: string;
+}> {
+  const check = isValidOperativeCallsign(rawCallsign);
+  if (!check.valid) {
+    return { success: false, error: check.reason };
+  }
+
+  const newPasscode = typeof rawNewPasscode === 'string' ? rawNewPasscode.trim() : '';
+  if (newPasscode.length < 4 || newPasscode.length > 24) {
+    return { success: false, error: 'New Access PIN must be 4–24 characters.' };
+  }
+
+  const normalizedKey = normalizeRecoveryKey(typeof rawRecoveryKey === 'string' ? rawRecoveryKey : '');
+  if (normalizedKey.length < 8) {
+    return { success: false, error: 'Please enter a valid Recovery Key.' };
+  }
+
+  const profile = await findExistingProfile(check.callsign);
+  if (!profile) {
+    return { success: false, error: `Operative [${check.callsign}] not found.` };
+  }
+
+  const { recoveryHash } = unpackCredentialHashes(profile.passcodeHash);
+  if (!recoveryHash || !verifySecret(normalizedKey, recoveryHash)) {
+    return { success: false, error: 'Invalid Recovery Key for this callsign.' };
+  }
+
+  const nextRecoveryKey = generateRecoveryKey();
+  profile.passcodeHash = packCredentialHashes(
+    hashSecret(newPasscode),
+    hashSecret(normalizeRecoveryKey(nextRecoveryKey))
+  );
+  profile.updatedAt = Date.now();
+  await persistProfileCredentials(profile);
+
+  const token = signSessionToken(profile.callsign);
+  return {
+    success: true,
+    profile: sanitizeProfileForClient(profile),
+    recoveryKey: nextRecoveryKey,
+    token,
   };
 }
 

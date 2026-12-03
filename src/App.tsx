@@ -120,6 +120,11 @@ export default function App() {
   const [isSyncingScore, setIsSyncingScore] = useState<boolean>(false);
   const [syncStatusText, setSyncStatusText] = useState<string>('Ready');
   const [syncedRank, setSyncedRank] = useState<number | null>(null);
+  const [requiresAuthToRank, setRequiresAuthToRank] = useState<boolean>(false);
+
+  // In-memory operative session (never persisted in localStorage/sessionStorage)
+  const [authToken, setAuthToken] = useState<string | null>(null);
+  const [authenticatedCallsign, setAuthenticatedCallsign] = useState<string | null>(null);
 
   // Modals
   const [showDeployModal, setShowDeployModal] = useState<boolean>(false);
@@ -134,9 +139,12 @@ export default function App() {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isScoreboardOpen, setIsScoreboardOpen] = useState<boolean>(false);
 
-  // Refs for 60fps engine loop
+  // Refs for 60fps engine loop & latest auth state
   const playerNameRef = useRef<string>(playerName);
   const currentHeroIdRef = useRef<HeroId>(currentHeroId);
+  const authTokenRef = useRef<string | null>(authToken);
+  const authenticatedCallsignRef = useRef<string | null>(authenticatedCallsign);
+  const pendingRunRef = useRef<{ summary: SoloMatchSummary; heroUsed: HeroId; activeRoomId: string } | null>(null);
   const playerIdRef = useRef<string>('solo-local-player');
   const worldStateRef = useRef<GameWorldState | null>(null);
   const wallsRef = useRef<Wall[]>([]);
@@ -153,6 +161,11 @@ export default function App() {
   useEffect(() => {
     currentHeroIdRef.current = currentHeroId;
   }, [currentHeroId]);
+
+  useEffect(() => {
+    authTokenRef.current = authToken;
+    authenticatedCallsignRef.current = authenticatedCallsign;
+  }, [authToken, authenticatedCallsign]);
 
   const fetchLeaderboard = useCallback(async () => {
     setIsRefreshingLeaderboard(true);
@@ -221,35 +234,48 @@ export default function App() {
   }, []);
 
   const syncMatchScoreToLeaderboard = useCallback(
-    async (summary: SoloMatchSummary, activeCallsign: string, heroUsed: HeroId, activeRoomId: string) => {
-      setIsSyncingScore(true);
-      setSyncStatusText('Submitting run to global leaderboard...');
-      setSyncedRank(null);
+    async (
+      summary: SoloMatchSummary,
+      activeCallsign: string,
+      heroUsed: HeroId,
+      activeRoomId: string,
+      options?: { tokenOverride?: string; callsignOverride?: string; skipLocalCoins?: boolean }
+    ) => {
+      const token = options?.tokenOverride ?? authTokenRef.current;
+      const verifiedCallsign = options?.callsignOverride ?? authenticatedCallsignRef.current;
 
-      // Update local coin economy immediately
-      if (summary.coinsAwarded > 0) {
+      // Update local coin economy once per completed run
+      if (!options?.skipLocalCoins && summary.coinsAwarded > 0) {
         const updatedCoins = addPlayerCoins(summary.coinsAwarded);
         setPlayerCoins(updatedCoins);
       }
 
-      // Local safety net so offline testing still reflects player score immediately
-      const localUpdated = recordPlayerMatchResult({
-        playerName: activeCallsign,
-        heroId: heroUsed,
-        kills: summary.kills,
-        deaths: summary.deaths,
-        score: summary.score,
-        isWin: summary.isVictory,
-      });
-      setLeaderboardData(localUpdated);
+      // Enforce PIN-verified operative callsign before submitting to Leaderboard
+      if (!token || !verifiedCallsign) {
+        pendingRunRef.current = { summary, heroUsed, activeRoomId };
+        setRequiresAuthToRank(true);
+        setSyncedRank(null);
+        setIsSyncingScore(false);
+        setSyncStatusText('Set a Callsign + PIN to post to Leaderboard');
+        return;
+      }
+
+      pendingRunRef.current = null;
+      setRequiresAuthToRank(false);
+      setIsSyncingScore(true);
+      setSyncStatusText('Submitting run to global leaderboard...');
+      setSyncedRank(null);
 
       try {
         const isSector8 = activeRoomId.toLowerCase().includes('sector-8');
         const res = await fetch('/api/leaderboard/submit', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
           body: JSON.stringify({
-            name: activeCallsign,
+            name: verifiedCallsign,
             score: summary.score,
             kills: summary.kills,
             deaths: summary.deaths,
@@ -269,19 +295,33 @@ export default function App() {
             setLeaderboardData(clean);
             saveLeaderboardData(clean);
             const found = clean.thisWeek.find(
-              (entry) => entry.name.toUpperCase() === activeCallsign.trim().toUpperCase()
+              (entry) => entry.name.toUpperCase() === verifiedCallsign.trim().toUpperCase()
             );
             setSyncedRank(found ? found.rank : null);
+          } else {
+            const localUpdated = recordPlayerMatchResult({
+              playerName: verifiedCallsign,
+              heroId: heroUsed,
+              kills: summary.kills,
+              deaths: summary.deaths,
+              score: summary.score,
+              isWin: summary.isVictory,
+            });
+            setLeaderboardData(localUpdated);
           }
           if (data?.profile?.tokens !== undefined) {
             setPlayerCoins(data.profile.tokens);
           }
           setSyncStatusText('Persisted to Global Standings');
+        } else if (res.status === 401 || res.status === 403) {
+          pendingRunRef.current = { summary, heroUsed, activeRoomId };
+          setRequiresAuthToRank(true);
+          setSyncStatusText('Session expired — Sign in with PIN to rank');
         } else {
-          setSyncStatusText('Saved locally (server unavailable)');
+          setSyncStatusText('Leaderboard sync failed — try again');
         }
       } catch {
-        setSyncStatusText('Saved locally (offline fallback)');
+        setSyncStatusText('Network error syncing score');
       } finally {
         setIsSyncingScore(false);
       }
@@ -699,6 +739,8 @@ export default function App() {
           isSyncingScore={isSyncingScore}
           syncStatusText={syncStatusText}
           syncedRank={syncedRank}
+          requiresAuthToRank={requiresAuthToRank}
+          onOpenAuthModal={() => setIsAuthModalOpen(true)}
           leaderboardData={leaderboardData}
           onDeployNext={(nextMap, nextMode) =>
             startSoloMatch({
@@ -791,6 +833,7 @@ export default function App() {
             onOpenShop={() => setIsShopOpen(true)}
             onOpenLastWeekWinners={() => setShowLastWeekWinners(true)}
             onOpenAuthModal={() => setIsAuthModalOpen(true)}
+            isAuthenticated={Boolean(authToken && authenticatedCallsign)}
             leaderboardData={leaderboardData}
           />
         </div>
@@ -858,11 +901,13 @@ export default function App() {
         />
       )}
 
-      {/* Operative Authentication & Supabase Persistence Modal */}
+      {/* Operative Account & Leaderboard PIN Modal */}
       <OperativeAuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
         currentCallsign={playerName}
+        authenticatedCallsign={authenticatedCallsign}
+        hasPendingRunToSync={Boolean(pendingRunRef.current)}
         onCallsignChange={(newName) => {
           setPlayerName(newName);
           try {
@@ -870,15 +915,44 @@ export default function App() {
             localStorage.setItem('be_player_name', newName);
           } catch {}
         }}
-        onLoginSuccess={(profile) => {
-          setPlayerName(profile.callsign);
+        onLoginSuccess={(profile, token) => {
+          const verified = profile.callsign.toUpperCase();
+          setPlayerName(verified);
+          setAuthenticatedCallsign(verified);
+          authenticatedCallsignRef.current = verified;
+          if (token) {
+            setAuthToken(token);
+            authTokenRef.current = token;
+          }
           try {
-            sessionStorage.setItem('be_player_name', profile.callsign);
-            localStorage.setItem('be_player_name', profile.callsign);
+            sessionStorage.setItem('be_player_name', verified);
+            localStorage.setItem('be_player_name', verified);
           } catch {}
           if (profile.tokens !== undefined) {
             setPlayerCoins(profile.tokens);
           }
+
+          // If the player just finished a guest match, submit that run now under their verified account
+          if (pendingRunRef.current && token) {
+            const pending = pendingRunRef.current;
+            syncMatchScoreToLeaderboard(pending.summary, verified, pending.heroUsed, pending.activeRoomId, {
+              tokenOverride: token,
+              callsignOverride: verified,
+              skipLocalCoins: true,
+            });
+          }
+        }}
+        onLogout={() => {
+          setAuthToken(null);
+          setAuthenticatedCallsign(null);
+          authTokenRef.current = null;
+          authenticatedCallsignRef.current = null;
+          const guestName = `GUEST_${Math.floor(1000 + Math.random() * 9000)}`;
+          setPlayerName(guestName);
+          try {
+            sessionStorage.setItem('be_player_name', guestName);
+            localStorage.setItem('be_player_name', guestName);
+          } catch {}
         }}
       />
 

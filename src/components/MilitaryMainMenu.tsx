@@ -41,6 +41,7 @@ interface MilitaryMainMenuProps {
   onOpenLastWeekWinners: () => void;
   onOpenCustomLobby?: () => void;
   onOpenAuthModal?: () => void;
+  isAuthenticated?: boolean;
   leaderboardData: LeaderboardData;
   playerCoins: number;
 }
@@ -104,6 +105,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
   onOpenLastWeekWinners,
   onOpenCustomLobby,
   onOpenAuthModal,
+  isAuthenticated = false,
   leaderboardData,
   playerCoins,
 }) => {
@@ -130,12 +132,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
       try {
         localStorage.setItem('be_player_name', trimmed);
         sessionStorage.setItem('be_player_name', trimmed);
-        fetch('/api/player/sync', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ callsign: trimmed, tokens: playerCoins }),
-        }).catch(() => {});
-      } catch (err) {
+      } catch {
         // ignore storage errors
       }
       setNameSavedNotice(true);
@@ -268,8 +265,12 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
 
           <button
             onClick={onOpenAuthModal}
-            className="bg-slate-900/90 hover:bg-slate-850 border border-sky-500/40 hover:border-sky-400 px-3 py-1.5 rounded flex items-center gap-2 cursor-pointer transition-all shadow-md group"
-            title="Operative Supabase Login & Persistence [PIN Auth]"
+            className={`bg-slate-900/90 hover:bg-slate-850 px-3 py-1.5 rounded flex items-center gap-2 cursor-pointer transition-all shadow-md group border ${
+              isAuthenticated
+                ? 'border-emerald-500/40 hover:border-emerald-400'
+                : 'border-sky-500/40 hover:border-sky-400'
+            }`}
+            title="Operative Account & Leaderboard PIN Login"
           >
             <span
               className="w-2.5 h-2.5 rounded-full"
@@ -278,9 +279,15 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
             <span className="text-xs font-bold text-white uppercase group-hover:text-sky-300 transition-colors">
               {playerName}
             </span>
-            <span className="text-[9px] text-sky-400 font-mono bg-sky-950 px-1 py-0.5 rounded border border-sky-800 flex items-center gap-1">
+            <span
+              className={`text-[9px] font-mono px-1.5 py-0.5 rounded border flex items-center gap-1 ${
+                isAuthenticated
+                  ? 'text-emerald-300 bg-emerald-950 border-emerald-700'
+                  : 'text-sky-400 bg-sky-950 border-sky-800'
+              }`}
+            >
               <Shield className="w-2.5 h-2.5" />
-              LOGIN
+              {isAuthenticated ? 'VERIFIED' : 'LOGIN'}
             </span>
           </button>
         </div>
@@ -982,32 +989,49 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
               </button>
             </div>
 
-            {/* Position for Change of Game Name (User Request Requirement) */}
+            {/* Guest Display Name / Operative Account */}
             <form onSubmit={handleSaveName} className="mb-6">
-              <label className="block text-xs font-mono font-bold text-slate-300 uppercase mb-2">
-                CHANGE GAME CALLSIGN / PLAYER NAME
+              <label className="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">
+                {isAuthenticated ? 'SIGNED-IN OPERATIVE CALLSIGN' : 'GUEST DISPLAY CALLSIGN (UNRANKED)'}
               </label>
+              <p className="text-[11px] text-slate-500 font-mono mb-2">
+                {isAuthenticated
+                  ? 'You are signed in with a PIN-protected callsign. Open Operative Account to switch or sign out.'
+                  : 'Play as a Guest anytime, or open Operative Account in the header to set a Callsign + PIN for Leaderboard ranking.'}
+              </p>
               <div className="flex gap-2">
                 <input
                   type="text"
                   value={editingName}
                   onChange={(e) => setEditingName(e.target.value)}
                   maxLength={16}
-                  placeholder="Enter callsign..."
-                  className="flex-1 bg-slate-900 border border-slate-700 focus:border-amber-400 px-3.5 py-2.5 rounded text-sm font-mono text-white outline-none"
+                  disabled={isAuthenticated}
+                  placeholder="Enter guest callsign..."
+                  className="flex-1 bg-slate-900 border border-slate-700 focus:border-amber-400 px-3.5 py-2.5 rounded text-sm font-mono text-white outline-none disabled:opacity-60"
                 />
-                <button
-                  type="submit"
-                  className="px-4 py-2.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-black uppercase font-mono text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(245,158,11,0.3)]"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>SAVE NAME</span>
-                </button>
+                {isAuthenticated && onOpenAuthModal ? (
+                  <button
+                    type="button"
+                    onClick={onOpenAuthModal}
+                    className="px-4 py-2.5 rounded bg-sky-500 hover:bg-sky-400 text-black font-black uppercase font-mono text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    <span>ACCOUNT</span>
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="px-4 py-2.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-black uppercase font-mono text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(245,158,11,0.3)]"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>SAVE NAME</span>
+                  </button>
+                )}
               </div>
               {nameSavedNotice && (
                 <div className="text-emerald-400 text-xs font-mono mt-1.5 flex items-center gap-1">
                   <Check className="w-3 h-3" />
-                  <span>Callsign successfully updated to "{playerName}"!</span>
+                  <span>Guest display name updated to &quot;{playerName}&quot;.</span>
                 </div>
               )}
             </form>
@@ -1043,7 +1067,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
         <div>OMEGA KILLZONE ZERO // SINGLE-PLAYER MVP • ASYNC LEADERBOARD SYNC</div>
         <div className="flex items-center gap-4">
           <span>SOLO ENGINE: 60FPS</span>
-          <span>VERCEL + SUPABASE READY</span>
+          <span>VERCEL PRODUCTION READY</span>
           <span className="text-amber-400 font-bold">CREDITS: 🪙 {playerCoins}</span>
         </div>
       </footer>

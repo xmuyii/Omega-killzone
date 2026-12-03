@@ -2,25 +2,25 @@ import express from 'express';
 import { HeroId } from '../src/types/game';
 import { INITIAL_LEADERBOARD_DATA } from '../src/game/leaderboardData';
 import {
-  getDatabaseStatus,
   getPlayerProfile,
+  findExistingProfile,
   savePlayerProfile,
   updatePlayerTokens,
   getLeaderboard,
   recordMatchScore,
-  SUPABASE_SQL_SCHEMA,
   getSectorsFromDatabase,
   getMmoSectorLiveState,
   getMmoBounties,
-  SECTOR8_SQL_MIGRATION,
   getSector8Leaderboard,
   recordSector8MatchScore,
   isBotPlayer,
   deductTeleportCharge,
   rechargeTeleportCharges,
   isPlayerTimedOut,
-  authenticatePlayer,
-  getSupabaseConfigStatus,
+  registerOperative,
+  loginOperative,
+  resetOperativePin,
+  verifySessionToken,
   sanitizeProfileForClient,
   syncMmoBattleOutcome,
 } from './db';
@@ -38,6 +38,93 @@ function clampInt(val: unknown, min: number, max: number, fallback = 0): number 
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
+function getClientIp(req: express.Request): string {
+  const fwd = req.headers['x-forwarded-for'];
+  if (typeof fwd === 'string' && fwd.trim()) {
+    return fwd.split(',')[0].trim();
+  }
+  return req.ip || req.socket?.remoteAddress || 'unknown';
+}
+
+function extractBearerSession(req: express.Request): { callsign: string } | null {
+  const header = req.headers.authorization;
+  if (!header || typeof header !== 'string') return null;
+  if (!header.startsWith('Bearer ')) return null;
+  const token = header.slice(7).trim();
+  return verifySessionToken(token);
+}
+
+// Anti-spam registration limits: max 3 new callsigns per IP per hour, 60s cooldown
+const registrationLogByIp = new Map<string, number[]>();
+const REG_WINDOW_MS = 60 * 60 * 1000;
+const REG_MAX_PER_WINDOW = 3;
+const REG_COOLDOWN_MS = 60 * 1000;
+
+function checkRegistrationLimit(ip: string): { allowed: boolean; waitSeconds?: number; error?: string } {
+  const now = Date.now();
+  const timestamps = (registrationLogByIp.get(ip) || []).filter((ts) => now - ts < REG_WINDOW_MS);
+  registrationLogByIp.set(ip, timestamps);
+
+  if (timestamps.length >= REG_MAX_PER_WINDOW) {
+    const oldest = timestamps[0];
+    const waitSeconds = Math.max(1, Math.ceil((REG_WINDOW_MS - (now - oldest)) / 1000));
+    return {
+      allowed: false,
+      waitSeconds,
+      error: `Callsign creation limit reached (${REG_MAX_PER_WINDOW} per hour). Please wait or sign in to an existing callsign.`,
+    };
+  }
+
+  const last = timestamps[timestamps.length - 1];
+  if (last && now - last < REG_COOLDOWN_MS) {
+    const waitSeconds = Math.max(1, Math.ceil((REG_COOLDOWN_MS - (now - last)) / 1000));
+    return {
+      allowed: false,
+      waitSeconds,
+      error: `Please wait ${waitSeconds}s before registering another operative callsign.`,
+    };
+  }
+
+  return { allowed: true };
+}
+
+function recordRegistration(ip: string) {
+  const now = Date.now();
+  const timestamps = (registrationLogByIp.get(ip) || []).filter((ts) => now - ts < REG_WINDOW_MS);
+  timestamps.push(now);
+  registrationLogByIp.set(ip, timestamps);
+}
+
+// Brute-force PIN / Recovery Key limiter: max 5 failures per 15 min per (IP + callsign)
+const failedAuthAttempts = new Map<string, number[]>();
+const AUTH_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_MAX_FAILURES = 5;
+
+function checkAuthAttemptAllowed(ip: string, callsign: string): { allowed: boolean; waitSeconds?: number } {
+  const key = `${ip}:${callsign.toUpperCase()}`;
+  const now = Date.now();
+  const list = (failedAuthAttempts.get(key) || []).filter((ts) => now - ts < AUTH_WINDOW_MS);
+  failedAuthAttempts.set(key, list);
+
+  if (list.length >= AUTH_MAX_FAILURES) {
+    const waitSeconds = Math.max(1, Math.ceil((AUTH_WINDOW_MS - (now - list[0])) / 1000));
+    return { allowed: false, waitSeconds };
+  }
+  return { allowed: true };
+}
+
+function recordAuthFailure(ip: string, callsign: string) {
+  const key = `${ip}:${callsign.toUpperCase()}`;
+  const now = Date.now();
+  const list = (failedAuthAttempts.get(key) || []).filter((ts) => now - ts < AUTH_WINDOW_MS);
+  list.push(now);
+  failedAuthAttempts.set(key, list);
+}
+
+function clearAuthFailures(ip: string, callsign: string) {
+  failedAuthAttempts.delete(`${ip}:${callsign.toUpperCase()}`);
+}
+
 export function createApiApp(): express.Express {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
@@ -47,16 +134,7 @@ export function createApiApp(): express.Express {
       status: 'ok',
       mode: 'single-player-mvp',
       time: Date.now(),
-      vercel: Boolean(process.env.VERCEL),
     });
-  });
-
-  app.get('/api/database/status', (_req, res) => {
-    res.json(getDatabaseStatus());
-  });
-
-  app.get('/api/database/schema', (_req, res) => {
-    res.type('text/plain').send(SUPABASE_SQL_SCHEMA);
   });
 
   app.get('/api/player/:callsign', async (req, res) => {
@@ -71,10 +149,18 @@ export function createApiApp(): express.Express {
 
   app.post('/api/player/sync', async (req, res) => {
     try {
+      const session = extractBearerSession(req);
+      if (!session) {
+        return res.status(401).json({
+          success: false,
+          error: 'Sign in with your Operative Callsign and Access PIN to sync stats.',
+        });
+      }
+
       const body = req.body || {};
       const callsign = sanitizeCallsign(body.callsign);
-      if (!callsign) {
-        return res.status(400).json({ success: false, error: 'Valid operative callsign required.' });
+      if (!callsign || callsign.toUpperCase() !== session.callsign) {
+        return res.status(403).json({ success: false, error: 'Session callsign mismatch.' });
       }
 
       const payload: Parameters<typeof savePlayerProfile>[0] = { callsign };
@@ -97,12 +183,25 @@ export function createApiApp(): express.Express {
 
   app.post('/api/auth/login', async (req, res) => {
     try {
+      const ip = getClientIp(req);
       const callsign = sanitizeCallsign(req.body?.callsign);
       const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.slice(0, 32) : undefined;
-      const result = await authenticatePlayer(callsign, passcode);
+
+      const limit = checkAuthAttemptAllowed(ip, callsign || 'empty');
+      if (!limit.allowed) {
+        return res.status(429).json({
+          success: false,
+          error: `Too many failed PIN attempts. Try again in ${Math.ceil((limit.waitSeconds || 60) / 60)} minute(s) or reset via Recovery Key.`,
+        });
+      }
+
+      const result = await loginOperative(callsign, passcode);
       if (!result.success) {
+        if (callsign) recordAuthFailure(ip, callsign);
         return res.status(400).json(result);
       }
+
+      clearAuthFailures(ip, callsign);
       res.json(result);
     } catch {
       res.status(500).json({ success: false, error: 'Authentication service unavailable.' });
@@ -111,32 +210,69 @@ export function createApiApp(): express.Express {
 
   app.post('/api/auth/register', async (req, res) => {
     try {
+      const ip = getClientIp(req);
       const callsign = sanitizeCallsign(req.body?.callsign);
       const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.slice(0, 32) : undefined;
-      const result = await authenticatePlayer(callsign, passcode);
+
+      const regLimit = checkRegistrationLimit(ip);
+      if (!regLimit.allowed) {
+        return res.status(429).json({
+          success: false,
+          error: regLimit.error,
+        });
+      }
+
+      const result = await registerOperative(callsign, passcode);
       if (!result.success) {
         return res.status(400).json(result);
       }
+
+      recordRegistration(ip);
       res.json(result);
     } catch {
       res.status(500).json({ success: false, error: 'Registration service unavailable.' });
     }
   });
 
-  app.get('/api/auth/status', (_req, res) => {
+  app.post('/api/auth/reset-pin', async (req, res) => {
     try {
-      const status = getSupabaseConfigStatus();
-      res.json({ success: true, ...status });
+      const ip = getClientIp(req);
+      const callsign = sanitizeCallsign(req.body?.callsign);
+      const recoveryKey = typeof req.body?.recoveryKey === 'string' ? req.body.recoveryKey.slice(0, 48) : '';
+      const newPasscode = typeof req.body?.newPasscode === 'string' ? req.body.newPasscode.slice(0, 32) : '';
+
+      const limit = checkAuthAttemptAllowed(ip, `reset:${callsign || 'empty'}`);
+      if (!limit.allowed) {
+        return res.status(429).json({
+          success: false,
+          error: `Too many recovery attempts. Please wait ${Math.ceil((limit.waitSeconds || 60) / 60)} minute(s).`,
+        });
+      }
+
+      const result = await resetOperativePin(callsign, recoveryKey, newPasscode);
+      if (!result.success) {
+        if (callsign) recordAuthFailure(ip, `reset:${callsign}`);
+        return res.status(400).json(result);
+      }
+
+      clearAuthFailures(ip, `reset:${callsign}`);
+      clearAuthFailures(ip, callsign);
+      res.json(result);
     } catch {
-      res.status(500).json({ success: false, error: 'Unable to check auth status.' });
+      res.status(500).json({ success: false, error: 'PIN reset service unavailable.' });
     }
   });
 
   app.post('/api/player/tokens', async (req, res) => {
     try {
+      const session = extractBearerSession(req);
+      if (!session) {
+        return res.status(401).json({ success: false, error: 'Operative sign-in required.' });
+      }
+
       const callsign = sanitizeCallsign(req.body?.callsign);
-      if (!callsign) {
-        return res.status(400).json({ success: false, error: 'Valid operative callsign required.' });
+      if (!callsign || callsign.toUpperCase() !== session.callsign) {
+        return res.status(403).json({ success: false, error: 'Session callsign mismatch.' });
       }
       const deltaTokens = clampInt(req.body?.deltaTokens, -100000, 100000, 0);
       const tokens = await updatePlayerTokens(callsign, deltaTokens);
@@ -168,14 +304,37 @@ export function createApiApp(): express.Express {
     }
   });
 
-  app.get('/api/sector8/migration', (_req, res) => {
-    res.type('text/plain').send(SECTOR8_SQL_MIGRATION);
-  });
-
   app.post('/api/leaderboard/submit', async (req, res) => {
     try {
       const body = req.body || {};
       const cleanName = sanitizeCallsign(body.name);
+      const session = extractBearerSession(req);
+
+      if (!session) {
+        return res.status(401).json({
+          success: false,
+          requiresAuth: true,
+          error: 'Sign in with a PIN-protected Operative Callsign to enter the leaderboard.',
+        });
+      }
+
+      if (!cleanName || cleanName.toUpperCase() !== session.callsign) {
+        return res.status(403).json({
+          success: false,
+          requiresAuth: true,
+          error: 'Authenticated callsign mismatch. Sign in under this callsign to post scores.',
+        });
+      }
+
+      const verifiedProfile = await findExistingProfile(cleanName);
+      if (!verifiedProfile || !verifiedProfile.passcodeHash) {
+        return res.status(401).json({
+          success: false,
+          requiresAuth: true,
+          error: 'A registered Callsign + Access PIN is required to appear on the leaderboard.',
+        });
+      }
+
       const score = clampInt(body.score, 0, 100000, 0);
       const kills = clampInt(body.kills, 0, 500, 0);
       const deaths = clampInt(body.deaths, 0, 500, 0);
@@ -186,7 +345,7 @@ export function createApiApp(): express.Express {
           ? (body.heroId as HeroId)
           : 'assault';
 
-      if (!cleanName || isBotPlayer(cleanName, Boolean(body.isBot))) {
+      if (isBotPlayer(cleanName, Boolean(body.isBot))) {
         return res.json({
           success: true,
           ignored: true,
@@ -199,16 +358,14 @@ export function createApiApp(): express.Express {
         return res.json({ success: true, ignored: true, leaderboard });
       }
 
-      // Accumulate lifetime profile totals safely server-side
-      const existingProfile = await getPlayerProfile(cleanName);
       const updatedProfile = await savePlayerProfile({
-        callsign: cleanName,
-        tokens: existingProfile.tokens + coinsAwarded,
-        kills: existingProfile.kills + kills,
-        deaths: existingProfile.deaths + deaths,
-        wins: existingProfile.wins + wins,
-        matches: existingProfile.matches + 1,
-        highScore: Math.max(existingProfile.highScore, score),
+        callsign: verifiedProfile.callsign,
+        tokens: verifiedProfile.tokens + coinsAwarded,
+        kills: verifiedProfile.kills + kills,
+        deaths: verifiedProfile.deaths + deaths,
+        wins: verifiedProfile.wins + wins,
+        matches: verifiedProfile.matches + 1,
+        highScore: Math.max(verifiedProfile.highScore, score),
         equippedHero: heroId,
       });
 
@@ -220,7 +377,7 @@ export function createApiApp(): express.Express {
 
       if (isSector8) {
         await recordSector8MatchScore({
-          name: cleanName,
+          name: verifiedProfile.callsign,
           score,
           kills,
           deaths,
@@ -231,7 +388,7 @@ export function createApiApp(): express.Express {
         await syncMmoBattleOutcome({
           roomId: typeof body.roomId === 'string' ? body.roomId : 'sector-8',
           sectorNumber: 8,
-          playerName: cleanName,
+          playerName: verifiedProfile.callsign,
           score,
           kills,
           deaths,
@@ -241,7 +398,7 @@ export function createApiApp(): express.Express {
       }
 
       const leaderboard = await recordMatchScore({
-        name: cleanName,
+        name: verifiedProfile.callsign,
         score,
         kills,
         deaths,
@@ -328,8 +485,14 @@ export function createApiApp(): express.Express {
 
   app.post('/api/teleport/recharge', async (req, res) => {
     try {
+      const session = extractBearerSession(req);
+      if (!session) {
+        return res.status(401).json({ success: false, error: 'Operative sign-in required.' });
+      }
       const callsign = sanitizeCallsign(req.body?.callsign);
-      if (!callsign) return res.status(400).json({ success: false, error: 'Callsign required' });
+      if (!callsign || callsign.toUpperCase() !== session.callsign) {
+        return res.status(403).json({ success: false, error: 'Session callsign mismatch.' });
+      }
       const amount = clampInt(req.body?.amount, 1, 10, 5);
       const newCharges = await rechargeTeleportCharges(callsign, amount);
       res.json({ success: true, chargesRemaining: newCharges });
@@ -346,6 +509,10 @@ export function createApiApp(): express.Express {
     } catch {
       res.status(500).json({ isTimedOut: false, secondsRemaining: 0 });
     }
+  });
+
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ success: false, error: 'API endpoint not found.' });
   });
 
   return app;

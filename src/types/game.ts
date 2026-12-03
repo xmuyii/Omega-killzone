@@ -549,5 +549,6 @@ export interface PlayerProfile {
   teleportCharges?: number;
   updatedAt?: number;
   hasPasscode?: boolean;
+  hasRecoveryKey?: boolean;
 }
 

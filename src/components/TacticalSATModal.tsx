@@ -182,12 +182,12 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
             </div>
           </div>
 
-          {/* Operative Identity & Supabase Persistence */}
+          {/* Operative Identity & Account */}
           <div className="bg-slate-900/80 border border-slate-700 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <div className="flex items-center gap-2 text-sm font-bold text-sky-400">
                 <User className="w-4 h-4" />
-                <span>OPERATIVE CALLSIGN & PERSISTENCE</span>
+                <span>OPERATIVE CALLSIGN &amp; ACCOUNT</span>
               </div>
               <button
                 onClick={() => {
@@ -197,7 +197,7 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
                 className="px-3 py-1 rounded bg-sky-500 hover:bg-sky-400 text-black font-mono font-black text-xs uppercase flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
               >
                 <Shield className="w-3.5 h-3.5" />
-                <span>SUPABASE IDENTITY / LOGIN</span>
+                <span>OPERATIVE ACCOUNT / PIN</span>
               </button>
             </div>
 

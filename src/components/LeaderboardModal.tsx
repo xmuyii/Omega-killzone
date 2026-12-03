@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { LeaderboardData, LeaderboardTab, LeaderboardEntry } from '../types/game';
-import { Trophy, X, Flame, Clock, Award, Play, Database, Copy, Check, ShieldAlert, UserCheck } from 'lucide-react';
+import { Trophy, X, Flame, Clock, Award, Play, ShieldAlert, UserCheck } from 'lucide-react';
 import { CharacterAvatar } from './CharacterAvatar';
 import { isBotPlayer } from '../game/botUtils';
 import { INITIAL_LEADERBOARD_DATA } from '../game/leaderboardData';
@@ -28,9 +28,6 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const [selectedGroup, setSelectedGroup] = useState<'sector8' | 'global'>('sector8');
   const [sector8Data, setSector8Data] = useState<LeaderboardData | null>(null);
   const [isLoadingS8, setIsLoadingS8] = useState<boolean>(false);
-  const [showSqlModal, setShowSqlModal] = useState<boolean>(false);
-  const [copiedSql, setCopiedSql] = useState<boolean>(false);
-  const [sqlMigrationText, setSqlMigrationText] = useState<string>('');
 
   // Fetch Sector 8 Leaderboard from dedicated API
   useEffect(() => {
@@ -45,12 +42,6 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       })
       .catch(() => {})
       .finally(() => setIsLoadingS8(false));
-
-    // Also fetch migration text
-    fetch('/api/sector8/migration')
-      .then((res) => res.text())
-      .then((text) => setSqlMigrationText(text))
-      .catch(() => {});
   }, [isOpen]);
 
   if (!isOpen) {
@@ -67,14 +58,6 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const effectiveData = leaderboardData || data || INITIAL_LEADERBOARD_DATA;
   const currentDataSource = selectedGroup === 'sector8' ? (sector8Data || effectiveData) : effectiveData;
   const currentList: LeaderboardEntry[] = ((currentDataSource && currentDataSource[activeTab]) || []).filter((e) => !isBotPlayer(e.name));
-
-  const handleCopySql = () => {
-    if (sqlMigrationText) {
-      navigator.clipboard.writeText(sqlMigrationText);
-      setCopiedSql(true);
-      setTimeout(() => setCopiedSql(false), 3000);
-    }
-  };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 select-none">
@@ -101,14 +84,6 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              onClick={() => setShowSqlModal(true)}
-              className="px-2.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-400 border border-amber-500/30 text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
-              title="View & Copy SQL Migration for Supabase SQL Editor"
-            >
-              <Database className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">SQL MIGRATIONS</span>
-            </button>
             <button
               onClick={onClose}
               className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
@@ -147,7 +122,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
 
           <div className="text-[10px] font-mono text-slate-400 flex items-center gap-1.5">
             <ShieldAlert className="w-3 h-3 text-emerald-400" />
-            <span>Bots strictly excluded from leaderboards (user_id = username)</span>
+            <span>Verified PIN-protected human operatives only</span>
           </div>
         </div>
 
@@ -301,57 +276,6 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
           </div>
         </div>
       </div>
-
-      {/* SQL Migration Modal */}
-      {showSqlModal && (
-        <div className="fixed inset-0 z-60 bg-black/95 backdrop-blur-lg flex items-center justify-center p-4">
-          <div className="bg-[#0b101c] border border-amber-500/60 rounded-xl max-w-2xl w-full flex flex-col max-h-[85vh] shadow-[0_0_60px_rgba(245,158,11,0.3)] text-white overflow-hidden animate-in fade-in zoom-in-95">
-            <div className="px-5 py-3.5 border-b border-slate-800 bg-slate-950 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Database className="w-4 h-4 text-amber-400" />
-                <h3 className="font-mono font-bold text-sm uppercase text-amber-400">
-                  SECTOR 8 SUPABASE SQL MIGRATION
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowSqlModal(false)}
-                className="text-slate-400 hover:text-white p-1 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="p-4 overflow-y-auto font-mono text-xs text-slate-300 space-y-3">
-              <div className="bg-amber-950/30 border border-amber-500/30 p-2.5 rounded text-[11px] text-amber-200">
-                Execute this SQL in your <strong>Supabase SQL Editor</strong> to provision the dedicated Sector 8 leaderboard tables (Daily, Weekly, All-Time, and Last Week Winners). Bots are excluded automatically, and <code>user_id</code> maps directly to the player username across all sectors.
-              </div>
-
-              <div className="relative">
-                <pre className="bg-slate-950 p-3 rounded-lg border border-slate-800 text-[10px] text-slate-300 overflow-x-auto max-h-[50vh] leading-relaxed select-text">
-                  {sqlMigrationText || '-- Loading migration script...'}
-                </pre>
-
-                <button
-                  onClick={handleCopySql}
-                  className="absolute top-2 right-2 px-3 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-xs flex items-center gap-1.5 shadow-lg cursor-pointer transition-colors"
-                >
-                  {copiedSql ? <Check className="w-3.5 h-3.5 text-black" /> : <Copy className="w-3.5 h-3.5 text-black" />}
-                  <span>{copiedSql ? 'COPIED!' : 'COPY SQL'}</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="px-5 py-3 border-t border-slate-800 bg-slate-950 flex justify-end">
-              <button
-                onClick={() => setShowSqlModal(false)}
-                className="px-4 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-white font-mono text-xs uppercase cursor-pointer"
-              >
-                DONE
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
