@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
-import { HeroId, GameMode, TeamId, WeaponId, EffectId } from '../types/game';
+import { HeroId, GameMode, TeamId, WeaponId, EffectId, MapId } from '../types/game';
 import { HERO_DEFINITIONS } from '../game/constants';
-import { CUSTOM_WEAPONS, SPECIAL_EFFECTS } from '../game/loadoutData';
-import { resolveSectorMmoInfo } from '../game/sectorData';
+import { CUSTOM_WEAPONS, SPECIAL_EFFECTS, MAP_OPTIONS } from '../game/loadoutData';
 import { requestLandscapeMode } from '../utils/orientation';
 import {
   Shield,
@@ -12,34 +11,28 @@ import {
   Heart,
   Gauge,
   Crosshair,
-  Terminal,
-  Globe,
   ArrowRight,
   Swords,
   Users,
   Bot,
-  UserCheck,
   ShoppingBag,
   Coins,
   Sparkles,
-  Flame,
-  Eye,
   Bomb,
   Settings,
-  Database,
+  MapPin,
+  Trophy,
 } from 'lucide-react';
 
 interface JoinLobbyModalProps {
   initialName: string;
   initialRoomId: string;
   initialHeroId: HeroId;
+  initialMapId?: MapId;
   equippedWeaponId: WeaponId;
   equippedEffectId: EffectId;
   playerCoins: number;
   turretCount: number;
-  teleportCharges?: number;
-  bountyTimeoutSeconds?: number;
-  onRechargeTeleport?: () => void;
   onOpenShop: () => void;
   onOpenSettings?: () => void;
   onJoin: (
@@ -47,11 +40,8 @@ interface JoinLobbyModalProps {
     roomId: string,
     heroId: HeroId,
     gameMode: GameMode,
-    team?: TeamId,
-    enableBots?: boolean,
-    isSpectator?: boolean,
-    homeSector?: number,
-    isTeleport?: boolean
+    mapId: MapId,
+    team?: TeamId
   ) => void;
 }
 
@@ -59,24 +49,20 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
   initialName,
   initialRoomId,
   initialHeroId,
+  initialMapId = 'cyber-complex',
   equippedWeaponId,
   equippedEffectId,
   playerCoins,
   turretCount,
-  teleportCharges = 5,
-  bountyTimeoutSeconds = 0,
-  onRechargeTeleport,
   onOpenShop,
   onOpenSettings,
   onJoin,
 }) => {
   const [name] = useState(initialName || `Agent-${Math.floor(Math.random() * 900 + 100)}`);
-  const [roomId, setRoomId] = useState(initialRoomId || 'sector-8');
-  const [gameMode, setGameMode] = useState<GameMode>('tdm');
-  const [selectedTeam, setSelectedTeam] = useState<TeamId | 'auto'>('auto');
-  const [homeSector, setHomeSector] = useState<number>(8);
-  const [isForeignSector, setIsForeignSector] = useState<boolean>(false);
-  const isTraining = gameMode === 'training';
+  const [roomId, setRoomId] = useState(initialRoomId || 'solo-arena');
+  const [gameMode, setGameMode] = useState<GameMode>('ffa');
+  const [mapId, setMapId] = useState<MapId>(initialMapId);
+  const [selectedTeam, setSelectedTeam] = useState<TeamId>('alpha');
   const [heroId, setHeroId] = useState<HeroId>(() => {
     if (initialHeroId === 'bastion') return 'marksman';
     if (initialHeroId === 'mirage' || initialHeroId === 'valkyrie') return 'sniper';
@@ -88,7 +74,6 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
   const equippedWeapon = CUSTOM_WEAPONS[equippedWeaponId] || CUSTOM_WEAPONS.standard;
   const equippedEffect = SPECIAL_EFFECTS[equippedEffectId] || SPECIAL_EFFECTS.neon_cyan;
 
-  // The 4 balanced fixed classes
   const playableHeroes = [
     HERO_DEFINITIONS.sniper,
     HERO_DEFINITIONS.shotgun,
@@ -98,31 +83,18 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
 
   const selectedHero = HERO_DEFINITIONS[heroId] || HERO_DEFINITIONS.assault;
 
-  const handleJoinGame = (isSpectator: boolean = false) => {
+  const handleDeploySolo = (e: React.FormEvent) => {
+    e.preventDefault();
     if (!name.trim()) return;
-    if (bountyTimeoutSeconds > 0 && !isSpectator) return;
     requestLandscapeMode().catch(() => {});
-    const teamParam = selectedTeam === 'auto' ? undefined : selectedTeam;
-    const targetRoom = roomId.trim().toLowerCase() || 'sector-8';
-    const isSector8 = targetRoom === 'sector-8' || targetRoom.includes('sector-8');
-    const actualHomeSector = isForeignSector ? (homeSector === 8 ? 3 : homeSector) : 8;
-
     onJoin(
       name.trim(),
-      targetRoom,
+      roomId.trim().toLowerCase() || 'solo-arena',
       heroId,
       gameMode,
-      teamParam,
-      isTraining,
-      isSpectator,
-      actualHomeSector,
-      isSector8 && !isSpectator
+      mapId,
+      gameMode === 'tdm' ? selectedTeam : undefined
     );
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    handleJoinGame(false);
   };
 
   const getAbilityIcon = (id: HeroId) => {
@@ -149,7 +121,6 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
       }}
     >
       <div className="bg-slate-900/95 border border-slate-700/80 rounded-2xl w-full max-w-3xl p-6 sm:p-8 shadow-2xl animate-scale-in font-sans backdrop-blur-xl relative my-auto">
-        {/* Ambient Top Glow */}
         <div
           className="absolute top-0 left-1/2 -translate-x-1/2 w-64 h-1 bg-gradient-to-r from-transparent to-transparent opacity-90"
           style={{ backgroundImage: `linear-gradient(to right, transparent, ${selectedHero.color}, transparent)` }}
@@ -159,7 +130,7 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
         <div className="text-center mb-6">
           <div className="inline-flex items-center gap-2 bg-slate-800/90 border border-slate-700 text-slate-300 text-[10px] uppercase tracking-widest px-3 py-1 rounded font-bold mb-2 shadow-inner">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
-            <span>Localhost & Network Multiplayer Online</span>
+            <span>Solo Arena Briefing • Async Global Leaderboard</span>
           </div>
           <h1 className="text-3xl sm:text-4xl font-black italic tracking-tight text-white flex items-center justify-center gap-2">
             <span>OMEGA</span>
@@ -167,17 +138,17 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
             <span className="text-red-500 font-mono not-italic">ZERO</span>
           </h1>
           <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-            Choose your combat operative below. Auto-fire engages as soon as enemies enter your tactical vision cone!
+            Play solo anytime against tactical AI squads. Your score automatically syncs to the persistent leaderboard when your run completes.
           </p>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
-          {/* Hero Selection (1 of 4 balanced characters) */}
+        <form onSubmit={handleDeploySolo} className="space-y-5">
+          {/* Hero Selection */}
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="block text-[11px] uppercase tracking-widest text-slate-300 font-bold flex items-center gap-1.5">
                 <Swords className="w-3.5 h-3.5 text-amber-400" />
-                <span>Select 1 of 4 Fixed Operatives</span>
+                <span>Select Combat Operative</span>
               </label>
               <span className="text-[10px] font-mono text-slate-400">Click to preview & equip</span>
             </div>
@@ -196,12 +167,7 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
                         : 'bg-[#08080c]/80 border-slate-800 hover:border-slate-700 hover:bg-slate-800/40'
                     }`}
                   >
-                    {/* Hero Accent Strip */}
-                    <div
-                      className="w-full h-1.5 rounded-full mb-2"
-                      style={{ backgroundColor: h.color }}
-                    />
-
+                    <div className="w-full h-1.5 rounded-full mb-2" style={{ backgroundColor: h.color }} />
                     <div>
                       <div className="flex items-center justify-between mb-1">
                         <span className="font-black text-sm text-white tracking-wide">{h.name}</span>
@@ -219,7 +185,6 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
                       <p className="text-[11px] text-slate-400 line-clamp-1 mb-2.5">{h.title}</p>
                     </div>
 
-                    {/* Quick Stats */}
                     <div className="space-y-1 text-[11px] font-mono border-t border-slate-800/80 pt-2 text-slate-300">
                       <div className="flex justify-between items-center">
                         <span className="text-slate-400 flex items-center gap-1">
@@ -241,9 +206,8 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
                       </div>
                     </div>
 
-                    {/* Selection Checkmark Indicator */}
                     {isSelected && (
-                      <div className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-amber-400 text-black font-black text-[10px] flex items-center justify-center shadow-[0_0_8px_rgba(245,158,11,0.8)]">
+                      <div className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-amber-400 text-black font-black text-[10px] flex items-center justify-center shadow">
                         ✓
                       </div>
                     )}
@@ -253,22 +217,20 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
             </div>
           </div>
 
-          {/* Selected Hero Tactical Dossier Banner */}
+          {/* Selected Hero Dossier */}
           <div className="bg-[#060609]/95 border border-slate-800 rounded-xl p-4 text-xs font-mono">
             <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-3">
               <div>
                 <div className="flex items-center gap-2 mb-1">
-                  <span
-                    className="font-bold text-sm tracking-wide text-white uppercase"
-                    style={{ color: selectedHero.color }}
-                  >
+                  <span className="font-bold text-sm tracking-wide uppercase" style={{ color: selectedHero.color }}>
                     {selectedHero.name} — {selectedHero.title}
                   </span>
-                  <span className="text-[10px] text-slate-500 font-sans">({selectedHero.description})</span>
                 </div>
                 <div className="text-slate-400 text-[11px]">
                   Weapon: <span className="text-white font-semibold">{selectedHero.weaponName}</span>{' '}
-                  <span className="text-amber-400 font-semibold">({selectedHero.fireRange}px range, {selectedHero.bulletDamage} dmg)</span>
+                  <span className="text-amber-400 font-semibold">
+                    ({selectedHero.fireRange}px range, {selectedHero.bulletDamage} dmg)
+                  </span>
                 </div>
               </div>
 
@@ -282,202 +244,116 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
             </div>
           </div>
 
-          {/* Player Configuration (Callsign & Sector) */}
+          {/* Callsign & Sector Target */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {/* Operative Callsign (Changed in Settings) */}
             <div>
               <div className="flex justify-between items-center mb-1.5">
                 <label className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">
-                  Operative Callsign
+                  Leaderboard Callsign
                 </label>
                 {onOpenSettings && (
                   <button
                     type="button"
                     onClick={onOpenSettings}
-                    className="text-[10px] text-amber-400 hover:text-amber-300 font-mono font-bold flex items-center gap-1 cursor-pointer transition-colors"
+                    className="text-[10px] text-amber-400 hover:text-amber-300 font-mono font-bold flex items-center gap-1 cursor-pointer"
                   >
                     <Settings className="w-3 h-3" />
-                    <span>CHANGE IN SETTINGS</span>
+                    <span>CHANGE CALLSIGN</span>
                   </button>
                 )}
               </div>
-              <div className="w-full bg-[#060609] border border-slate-700/90 rounded-lg px-3.5 py-2.5 flex items-center justify-between shadow-inner">
+              <div className="w-full bg-[#060609] border border-slate-700/90 rounded-lg px-3.5 py-2.5 flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
                   <span className="text-white font-mono text-sm font-bold tracking-wide">{name}</span>
                 </div>
-                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
-                  SETTINGS SYNCED
+                <span className="text-[10px] font-mono uppercase px-2 py-0.5 rounded bg-slate-800 text-amber-300 border border-slate-700 flex items-center gap-1">
+                  <Trophy className="w-3 h-3" /> SYNCED
                 </span>
               </div>
-              <span className="text-[9px] text-slate-500 font-mono mt-1 block">
-                Operative identity is saved & managed under Terminal Settings.
-              </span>
             </div>
 
-            {/* Combat Sector / Server Assignment */}
             <div>
-              <div className="flex justify-between items-center mb-1.5">
-                <label className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">
-                  Sector Destination / Warzone ID
-                </label>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] text-amber-400 font-mono font-bold flex items-center gap-1">
-                    <Zap className="w-3 h-3 fill-amber-400 text-amber-400" />
-                    <span>Charges: {teleportCharges}/10</span>
-                  </span>
-                  {onRechargeTeleport && (
-                    <button
-                      type="button"
-                      onClick={onRechargeTeleport}
-                      className="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-mono hover:bg-amber-500 hover:text-black transition-colors cursor-pointer"
-                    >
-                      + Recharge
-                    </button>
-                  )}
-                </div>
-              </div>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={roomId}
-                  onChange={(e) => setRoomId(e.target.value)}
-                  maxLength={24}
-                  placeholder="sector-8"
-                  className="w-full bg-[#060609] border border-slate-700 focus:border-amber-400 rounded-lg px-3.5 py-2.5 text-white text-sm font-mono focus:outline-none focus:ring-1 focus:ring-amber-400 shadow-inner"
-                />
-                <Globe className="w-4 h-4 text-slate-500 absolute right-3 top-3" />
-              </div>
-
-              {/* Strict Sector 8 Preset */}
-              <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                <span className="text-[9px] font-mono text-amber-400 uppercase font-bold">ACTIVE SECTOR:</span>
+              <label className="text-[10px] uppercase tracking-widest text-slate-400 font-bold block mb-1.5">
+                Scoreboard Circuit
+              </label>
+              <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setRoomId('sector-8');
-                    setGameMode('tdm');
-                  }}
-                  className={`px-2.5 py-1 rounded text-[10px] font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
-                    roomId === 'sector-8' || !roomId
-                      ? 'bg-amber-500 text-black border border-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.4)]'
-                      : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700'
+                  onClick={() => setRoomId('solo-arena')}
+                  className={`p-2 rounded-lg border text-left text-xs font-mono cursor-pointer transition-all ${
+                    roomId !== 'sector-8'
+                      ? 'bg-sky-950/70 border-sky-400 text-sky-200'
+                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <Zap className="w-3 h-3 fill-current" />
-                  <span>Sector 8 (Unfriendly Scores Crucible)</span>
+                  <div className="font-bold">Global Circuit</div>
+                  <div className="text-[10px] text-slate-400">Main leaderboard sync</div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRoomId('sector-8')}
+                  className={`p-2 rounded-lg border text-left text-xs font-mono cursor-pointer transition-all ${
+                    roomId === 'sector-8'
+                      ? 'bg-amber-950/70 border-amber-400 text-amber-200'
+                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <div className="font-bold">Sector 8 Crucible</div>
+                  <div className="text-[10px] text-slate-400">Global + Sector 8 sync</div>
                 </button>
               </div>
-
-              {/* Commander Origin / Home Sector Choice */}
-              <div className="mt-2.5 pt-2.5 border-t border-slate-800/80">
-                <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10px] font-mono uppercase font-bold text-slate-400 flex items-center gap-1">
-                    <Shield className="w-3.5 h-3.5 text-sky-400" />
-                    <span>Commander Origin:</span>
-                  </span>
-                  <span className="text-[9px] font-mono text-slate-500">
-                    {isForeignSector ? `Foreign Operative (Sector ${homeSector})` : 'Resident of Sector 8'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsForeignSector(false);
-                      setHomeSector(8);
-                    }}
-                    className={`p-2 rounded border text-left text-xs font-mono transition-all cursor-pointer ${
-                      !isForeignSector
-                        ? 'bg-sky-950/80 border-sky-400 text-sky-200 ring-1 ring-sky-400/40'
-                        : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-300'
-                    }`}
-                  >
-                    <div className="font-bold flex items-center gap-1">
-                      <span>Resident of Sector 8</span>
-                      {!isForeignSector && <span className="text-sky-400">●</span>}
-                    </div>
-                    <div className="text-[10px] text-slate-400 mt-0.5">Native garrison operative</div>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsForeignSector(true);
-                      setHomeSector(3);
-                    }}
-                    className={`p-2 rounded border text-left text-xs font-mono transition-all cursor-pointer ${
-                      isForeignSector
-                        ? 'bg-rose-950/80 border-rose-500 text-rose-200 ring-1 ring-rose-400/40'
-                        : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-300'
-                    }`}
-                  >
-                    <div className="font-bold flex items-center gap-1">
-                      <span>Foreign Sector Intruder</span>
-                      {isForeignSector && <span className="text-rose-400">●</span>}
-                    </div>
-                    <div className="text-[10px] text-rose-300/80 mt-0.5">Lights up entire dashboard!</div>
-                  </button>
-                </div>
-              </div>
-
-              {/* Dynamic Sector MMO Context Intel */}
-              {(() => {
-                const sectorInfo = resolveSectorMmoInfo(roomId);
-                if (!sectorInfo) return null;
-                return (
-                  <div className="mt-2 p-2.5 rounded-lg bg-amber-950/30 border border-amber-500/40 text-xs font-mono shadow-md">
-                    <div className="flex items-center justify-between text-amber-300 font-bold text-[10px] mb-1">
-                      <span className="flex items-center gap-1.5">
-                        <Database className="w-3 h-3 text-amber-400 animate-pulse" />
-                        <span className="uppercase">{sectorInfo.sectorName}</span>
-                      </span>
-                      <span className="px-1.5 py-0.2 bg-amber-500/20 text-amber-300 border border-amber-500/40 rounded text-[8px] font-bold">
-                        PERSISTENT MMO SYNC
-                      </span>
-                    </div>
-                    <p className="text-[10px] text-slate-300 leading-tight">
-                      {sectorInfo.mmoContext}
-                    </p>
-                    <div className="text-[9px] text-slate-400 mt-1.5 flex items-center justify-between border-t border-slate-800/80 pt-1">
-                      <span>Status: <span className="text-amber-400 font-semibold">{sectorInfo.baseStatus}</span></span>
-                      <span>Node: <span className="text-sky-300 font-semibold">{sectorInfo.resourceNode}</span></span>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              <span className="text-[9px] text-slate-400 font-mono mt-1 block">
-                Auto-joins the active 10-player server for your mode or connects directly to the specified MMO base sector shard.
-              </span>
             </div>
           </div>
 
-          {/* Weapon Loadout & Tactical Armory Section */}
-          <div className="bg-[#080d1e]/95 border border-amber-500/40 rounded-xl p-4 shadow-inner relative overflow-hidden">
+          {/* Map Picker */}
+          <div>
+            <label className="block text-[10px] uppercase tracking-widest text-slate-400 font-bold mb-2 flex items-center gap-1.5">
+              <MapPin className="w-3.5 h-3.5 text-amber-400" />
+              <span>Select Arena Map</span>
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {MAP_OPTIONS.map((m) => {
+                const isSelected = mapId === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setMapId(m.id)}
+                    className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer ${
+                      isSelected
+                        ? 'bg-slate-800 border-amber-400 ring-1 ring-amber-400/40'
+                        : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="w-full h-1 rounded-full mb-1.5" style={{ backgroundColor: m.badgeColor }} />
+                    <div className="text-xs font-bold text-white">{m.name}</div>
+                    <div className="text-[10px] text-slate-400">{m.theme}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Loadout Summary */}
+          <div className="bg-[#080d1e]/95 border border-amber-500/40 rounded-xl p-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-3">
               <div>
                 <span className="text-[10px] font-mono tracking-widest text-amber-400 uppercase font-bold flex items-center gap-1.5">
                   <ShoppingBag className="w-3.5 h-3.5" />
                   Operative Loadout & Arsenal
                 </span>
-                <h3 className="text-base font-black text-white mt-0.5">
-                  Pre-Combat Equipment
-                </h3>
               </div>
-
-              {/* Coins & Open Shop Button */}
               <div className="flex items-center gap-2.5">
                 <div className="bg-black/60 border border-amber-500/40 px-3 py-1 rounded-lg flex items-center gap-1.5 text-xs font-mono">
                   <Coins className="w-3.5 h-3.5 text-amber-400" />
                   <span className="font-bold text-amber-300">{playerCoins.toLocaleString()}</span>
                   <span className="text-[9px] text-slate-500">COINS</span>
                 </div>
-
                 <button
                   type="button"
                   onClick={onOpenShop}
-                  className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-bold font-mono text-xs shadow-[0_0_12px_rgba(245,158,11,0.3)] transition-all cursor-pointer flex items-center gap-1.5"
+                  className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-bold font-mono text-xs transition-all cursor-pointer flex items-center gap-1.5"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   <span>ARMORY / SHOP</span>
@@ -485,170 +361,78 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
               </div>
             </div>
 
-            {/* Loadout summary grid */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs font-mono">
-              {/* Primary Weapon Card */}
               <div className="bg-slate-900/80 border border-slate-700/80 p-2.5 rounded-lg">
-                <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-bold mb-1">
-                  Primary Weapon
-                </span>
-                <div className="flex items-center justify-between">
-                  <span className="font-black text-white truncate">{equippedWeapon.name}</span>
-                  <span
-                    className="text-[9px] font-bold px-1 rounded uppercase"
-                    style={{ color: equippedWeapon.color }}
-                  >
-                    {equippedWeapon.category}
-                  </span>
-                </div>
-                <div className="text-[10px] text-slate-400 mt-1 flex justify-between">
-                  <span>Dmg: <strong className="text-white">{equippedWeapon.damage * equippedWeapon.pellets}</strong></span>
-                  <span>RPM: <strong className="text-amber-400">{equippedWeapon.fireRate}/s</strong></span>
-                  <span>Cap: <strong className="text-emerald-400">{equippedWeapon.maxAmmo}</strong></span>
+                <span className="text-[9px] uppercase text-slate-400 block mb-1">Primary Weapon</span>
+                <div className="font-black text-white truncate">{equippedWeapon.name}</div>
+                <div className="text-[10px] text-slate-400 mt-1">
+                  Dmg: <strong className="text-white">{equippedWeapon.damage * equippedWeapon.pellets}</strong> • Cap:{' '}
+                  <strong className="text-emerald-400">{equippedWeapon.maxAmmo}</strong>
                 </div>
               </div>
-
-              {/* Bullet Tracer Effect */}
               <div className="bg-slate-900/80 border border-slate-700/80 p-2.5 rounded-lg">
-                <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-bold mb-1">
-                  Bullet Tracer FX
-                </span>
+                <span className="text-[9px] uppercase text-slate-400 block mb-1">Tracer FX</span>
                 <div className="flex items-center gap-2">
                   <span
-                    className="w-3.5 h-3.5 rounded-full"
-                    style={{ backgroundColor: equippedEffect.color, boxShadow: `0 0 8px ${equippedEffect.color}` }}
+                    className="w-3 h-3 rounded-full"
+                    style={{ backgroundColor: equippedEffect.color }}
                   />
                   <span className="font-black text-white">{equippedEffect.name}</span>
                 </div>
-                <span className="text-[10px] text-slate-400 mt-1 block truncate">
-                  {equippedEffect.description}
-                </span>
               </div>
-
-              {/* Deployable Sentry Turrets */}
-              <div className="bg-slate-900/80 border border-slate-700/80 p-2.5 rounded-lg flex flex-col justify-between">
-                <div>
-                  <span className="text-[9px] uppercase tracking-wider text-slate-400 block font-bold mb-1">
-                    Deployable Turrets
-                  </span>
-                  <div className="flex items-center justify-between">
-                    <span className="font-black text-emerald-400">{turretCount} / 5 Ready</span>
-                    <span className="text-[9px] text-slate-400 font-mono bg-slate-800 px-1 py-0.5 rounded">
-                      [T] Key
-                    </span>
-                  </div>
-                </div>
-                <span className="text-[9px] text-slate-500 mt-1">
-                  Placeable machine gun sentry turret
-                </span>
+              <div className="bg-slate-900/80 border border-slate-700/80 p-2.5 rounded-lg">
+                <span className="text-[9px] uppercase text-slate-400 block mb-1">Sentry Turrets [T]</span>
+                <div className="font-black text-emerald-400">{turretCount} / 5 Ready</div>
               </div>
             </div>
           </div>
 
-          {/* Game Mode & AI Bot Settings */}
-          <div className="bg-[#080c18]/90 border border-slate-800 rounded-xl p-4 space-y-3.5">
-            {/* Mode Selection */}
-            <div>
-              <label className="block text-[10px] uppercase tracking-widest text-slate-400 font-bold mb-2 flex items-center gap-1.5">
-                <Swords className="w-3.5 h-3.5 text-amber-400" />
-                <span>Combat Game Mode</span>
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {/* Mode Selection */}
+          <div className="bg-[#080c18]/90 border border-slate-800 rounded-xl p-4 space-y-3">
+            <label className="block text-[10px] uppercase tracking-widest text-slate-400 font-bold flex items-center gap-1.5">
+              <Swords className="w-3.5 h-3.5 text-amber-400" />
+              <span>Solo Combat Mode</span>
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {[
+                { id: 'ffa' as GameMode, label: 'Free For All', desc: '120s solo deathmatch' },
+                { id: 'tdm' as GameMode, label: 'Squad TDM', desc: 'Alpha vs Bravo AI' },
+                { id: 'br' as GameMode, label: 'Battle Royale', desc: 'Shrinking zone • 1 life' },
+                { id: 'training' as GameMode, label: 'Training', desc: '180s drills & practice' },
+              ].map((m) => (
                 <button
+                  key={m.id}
                   type="button"
-                  onClick={() => setGameMode('ffa')}
+                  onClick={() => setGameMode(m.id)}
                   className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer flex flex-col justify-between ${
-                    gameMode === 'ffa'
+                    gameMode === m.id
                       ? 'bg-amber-500/15 border-amber-400 text-amber-300 ring-1 ring-amber-400/40'
-                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-300'
+                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700'
                   }`}
                 >
-                  <span className="font-bold text-xs uppercase flex items-center justify-between">
-                    <span>Free For All</span>
-                    {gameMode === 'ffa' && <span className="text-[10px]">●</span>}
+                  <span className="font-bold text-xs uppercase flex items-center gap-1">
+                    {m.id === 'training' && <Bot className="w-3.5 h-3.5 text-emerald-400" />}
+                    <span>{m.label}</span>
                   </span>
-                  <span className="text-[10px] text-slate-400 mt-1">Solo deathmatch with respawns</span>
+                  <span className="text-[10px] text-slate-400 mt-1">{m.desc}</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setGameMode('tdm')}
-                  className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer flex flex-col justify-between ${
-                    gameMode === 'tdm'
-                      ? 'bg-sky-500/15 border-sky-400 text-sky-300 ring-1 ring-sky-400/40'
-                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-300'
-                  }`}
-                >
-                  <span className="font-bold text-xs uppercase flex items-center justify-between">
-                    <span>Team Deathmatch</span>
-                    {gameMode === 'tdm' && <span className="text-[10px]">●</span>}
-                  </span>
-                  <span className="text-[10px] text-slate-400 mt-1">Squad Alpha vs Bravo (100 pts)</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setGameMode('br')}
-                  className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer flex flex-col justify-between ${
-                    gameMode === 'br'
-                      ? 'bg-rose-500/15 border-rose-400 text-rose-300 ring-1 ring-rose-400/40'
-                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-300'
-                  }`}
-                >
-                  <span className="font-bold text-xs uppercase flex items-center justify-between">
-                    <span>Battle Royale</span>
-                    {gameMode === 'br' && <span className="text-[10px]">●</span>}
-                  </span>
-                  <span className="text-[10px] text-slate-400 mt-1">Shrinking zone • 1 life</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setGameMode('training')}
-                  className={`p-2.5 rounded-lg border text-left transition-all cursor-pointer flex flex-col justify-between ${
-                    gameMode === 'training'
-                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-300 ring-1 ring-emerald-400/50 shadow-[0_0_15px_rgba(16,185,129,0.3)]'
-                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-300'
-                  }`}
-                >
-                  <span className="font-bold text-xs uppercase flex items-center justify-between">
-                    <span className="flex items-center gap-1">
-                      <Bot className="w-3.5 h-3.5 text-emerald-400" />
-                      <span>Training Mode</span>
-                    </span>
-                    {gameMode === 'training' && <span className="text-[10px] text-emerald-400">●</span>}
-                  </span>
-                  <span className="text-[10px] text-emerald-400/80 mt-1">Combat bots & target practice</span>
-                </button>
-              </div>
+              ))}
             </div>
 
-            {/* Team Selection if TDM */}
             {gameMode === 'tdm' && (
               <div className="pt-2 border-t border-slate-800/80">
                 <label className="block text-[10px] uppercase tracking-widest text-slate-400 font-bold mb-1.5 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-sky-400" />
                   <span>Choose Your Squad</span>
                 </label>
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTeam('auto')}
-                    className={`py-1.5 px-2 rounded border text-[11px] font-mono font-bold cursor-pointer transition-all ${
-                      selectedTeam === 'auto'
-                        ? 'bg-slate-800 border-white/40 text-white'
-                        : 'bg-slate-900/50 border-slate-800 text-slate-400 hover:text-slate-300'
-                    }`}
-                  >
-                    Auto-Balance
-                  </button>
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setSelectedTeam('alpha')}
-                    className={`py-1.5 px-2 rounded border text-[11px] font-mono font-bold cursor-pointer transition-all ${
+                    className={`py-1.5 px-2 rounded border text-[11px] font-mono font-bold cursor-pointer ${
                       selectedTeam === 'alpha'
-                        ? 'bg-sky-950 border-sky-400 text-sky-300 ring-1 ring-sky-400/40'
-                        : 'bg-slate-900/50 border-slate-800 text-sky-500 hover:text-sky-400'
+                        ? 'bg-sky-950 border-sky-400 text-sky-300'
+                        : 'bg-slate-900/50 border-slate-800 text-sky-500'
                     }`}
                   >
                     Squad Alpha (Blue)
@@ -656,111 +440,33 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedTeam('bravo')}
-                    className={`py-1.5 px-2 rounded border text-[11px] font-mono font-bold cursor-pointer transition-all ${
+                    className={`py-1.5 px-2 rounded border text-[11px] font-mono font-bold cursor-pointer ${
                       selectedTeam === 'bravo'
-                        ? 'bg-rose-950 border-rose-400 text-rose-300 ring-1 ring-rose-400/40'
-                        : 'bg-slate-900/50 border-slate-800 text-rose-500 hover:text-rose-400'
+                        ? 'bg-rose-950 border-rose-400 text-rose-300'
+                        : 'bg-slate-900/50 border-slate-800 text-rose-500'
                     }`}
                   >
                     Squad Bravo (Red)
                   </button>
                 </div>
-                <span className="text-[9px] text-slate-400 font-mono mt-1.5 block">
-                  🛡️ Real players are strictly auto-balanced between Alpha & Bravo to prevent unbalanced human teams.
-                </span>
               </div>
             )}
-
-            {/* Strict Bot Policy Notice (Bots ONLY in Training Mode) */}
-            <div className="pt-2.5 border-t border-slate-800/80">
-              {isTraining ? (
-                <div className="flex items-center gap-3 p-2.5 rounded-lg bg-emerald-950/40 border border-emerald-500/40 text-emerald-300">
-                  <div className="p-2 rounded bg-emerald-900/60 text-emerald-400 shrink-0">
-                    <Bot className="w-5 h-5 animate-pulse" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold flex items-center gap-2">
-                      <span>TRAINING COMBAT SIMULATION</span>
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-[9px] font-mono">BOTS ACTIVE</span>
-                    </div>
-                    <div className="text-[11px] text-emerald-400/90 mt-0.5">
-                      Combat bots are automatically deployed to train vision cones, sentry turrets, and killstreaks.
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-center gap-3 p-2.5 rounded-lg bg-slate-900/80 border border-emerald-500/30 text-slate-300">
-                  <div className="p-2 rounded bg-emerald-950/60 text-emerald-400 shrink-0">
-                    <UserCheck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold flex items-center gap-2 text-white">
-                      <span>AUTO-MATCHMAKING • COMBATANTS READY</span>
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-[9px] font-mono text-emerald-400 font-bold">READY TO PLAY</span>
-                    </div>
-                    <div className="text-[11px] text-emerald-400/90 mt-0.5">
-                      Combatants will populate the match so you can play immediately. As soon as live players connect, the arena transitions to pure live PvP!
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
           </div>
 
-          {/* Lockout Warning Banner if player has active bounty defeat timeout */}
-          {bountyTimeoutSeconds > 0 && (
-            <div className="p-3 bg-rose-950/90 border border-rose-500 rounded-xl text-center font-mono shadow-[0_0_20px_rgba(244,63,94,0.3)] animate-pulse">
-              <div className="text-rose-400 font-bold text-xs flex items-center justify-center gap-2">
-                <ShieldAlert className="w-4 h-4 text-rose-400" />
-                <span>SECTOR 8 WARZONE LOCKOUT ACTIVE</span>
-              </div>
-              <p className="text-white text-xs mt-1">
-                You were eliminated as a high-value bounty target. Clearance suspended for{' '}
-                <span className="text-amber-400 font-black text-sm">{bountyTimeoutSeconds}s</span>.
-              </p>
-              <div className="text-[10px] text-rose-300/80 mt-0.5">
-                Redeployment to Sector 8 crucible is currently prohibited.
-              </div>
-            </div>
-          )}
-
-          {/* Action Buttons: Teleport / Deploy Combatant vs Spectate Match */}
-          <div className="flex flex-col sm:flex-row gap-2.5 mt-2">
-            <button
-              type="submit"
-              disabled={bountyTimeoutSeconds > 0}
-              className={`flex-1 py-3.5 border text-black font-black tracking-wider text-sm rounded-xl transition-all transform active:scale-98 flex items-center justify-center gap-2 ${
-                bountyTimeoutSeconds > 0
-                  ? 'bg-slate-800 border-slate-700 text-slate-500 cursor-not-allowed opacity-60'
-                  : 'bg-amber-500 hover:bg-amber-400 border-amber-400 shadow-[0_0_25px_rgba(245,158,11,0.35)] cursor-pointer'
-              }`}
-            >
-              <Zap className="w-4 h-4 fill-black" />
-              <span>
-                TELEPORT TO SECTOR 8 (-1 CHARGE) • {selectedHero.name.toUpperCase()}
-              </span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => handleJoinGame(true)}
-              className="py-3.5 px-5 bg-slate-900 hover:bg-slate-800 border border-sky-500/50 hover:border-sky-400 text-sky-400 font-bold tracking-wide text-xs rounded-xl shadow-[0_0_15px_rgba(56,189,248,0.2)] transition-all cursor-pointer flex items-center justify-center gap-2"
-            >
-              <Eye className="w-4 h-4 text-sky-400" />
-              <span>SPECTATE MATCH</span>
-            </button>
-          </div>
+          <button
+            type="submit"
+            className="w-full py-3.5 bg-amber-500 hover:bg-amber-400 border border-amber-400 text-black font-black tracking-wider text-sm rounded-xl shadow-[0_0_25px_rgba(245,158,11,0.35)] cursor-pointer transition-all flex items-center justify-center gap-2"
+          >
+            <Zap className="w-4 h-4 fill-black" />
+            <span>
+              DEPLOY SOLO RUN • {selectedHero.name.toUpperCase()} ({gameMode.toUpperCase()})
+            </span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
         </form>
 
-        {/* Localhost Multi-Tab Instructions */}
-        <div className="mt-5 pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row justify-between items-center text-slate-400 text-xs font-mono gap-2">
-          <div>
-            <span className="text-amber-400 font-bold">Localhost Tip:</span> Open a second browser tab to play as a different character in real time!
-          </div>
-          <div className="text-slate-500 text-[11px]">
-            Controls: WASD Move • Mouse Aim • Auto-Fire • Space Ability • R Reload • H Change Hero
-          </div>
+        <div className="mt-5 pt-3 border-t border-slate-800/80 text-center text-slate-500 text-[11px] font-mono">
+          Controls: WASD Move • Mouse Aim • Auto-Fire • Space Ability • R Reload • T Turret • G Grenade • H Change Hero
         </div>
       </div>
     </div>

@@ -1,7 +1,5 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import {
-  ClientMessage,
-  ServerMessage,
   PlayerState,
   GameWorldState,
   Wall,
@@ -9,14 +7,17 @@ import {
   HeroId,
   KillEvent,
   GameMode,
+  MapId,
   TeamId,
   WeaponId,
   EffectId,
   StreakEvent,
+  LeaderboardData,
 } from './types/game';
-import { HERO_DEFINITIONS, MAP_CONFIG } from './game/constants';
+import { HERO_DEFINITIONS } from './game/constants';
 import { CanvasRenderer } from './game/canvasRenderer';
 import { sounds } from './game/audio';
+import { SoloGameEngine, SoloMatchSummary } from './game/soloEngine';
 import { TacticalHUD } from './components/TacticalHUD';
 import { HeroSelectModal } from './components/HeroSelectModal';
 import { JoinLobbyModal } from './components/JoinLobbyModal';
@@ -30,11 +31,19 @@ import { MatchEndVoteModal } from './components/MatchEndVoteModal';
 import { ScoreboardModal } from './components/ScoreboardModal';
 import { MilitaryMainMenu } from './components/MilitaryMainMenu';
 import { LastWeekWinnersModal } from './components/LastWeekWinnersModal';
+import { LeaderboardModal } from './components/LeaderboardModal';
+import { OperativeAuthModal } from './components/OperativeAuthModal';
+import { isBotPlayer } from './game/botUtils';
 import { OrientationGuard } from './components/OrientationGuard';
 import { requestLandscapeMode, isTouchDevice, isCurrentlyLandscape } from './utils/orientation';
-import { INITIAL_LEADERBOARD_DATA } from './game/leaderboardData';
-import { LeaderboardData } from './types/game';
 import {
+  INITIAL_LEADERBOARD_DATA,
+  getLeaderboardData,
+  recordPlayerMatchResult,
+  saveLeaderboardData,
+} from './game/leaderboardData';
+import {
+  addPlayerCoins,
   getPlayerCoins,
   getEquippedLoadout,
   getTurretInventory,
@@ -42,157 +51,144 @@ import {
   saveEquippedLoadout,
 } from './game/loadoutData';
 
+function sanitizeLeaderboardPayload(raw: any): LeaderboardData {
+  const cleanList = (list: any) =>
+    (Array.isArray(list) ? list : []).filter((e: any) => e && !isBotPlayer(e.name));
+  return {
+    daily: cleanList(raw?.daily || raw?.today),
+    thisWeek: cleanList(raw?.thisWeek),
+    lastWeek: cleanList(raw?.lastWeek),
+    allTime: cleanList(raw?.allTime),
+  };
+}
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const rendererRef = useRef<CanvasRenderer | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
+  const engineRef = useRef<SoloGameEngine | null>(null);
 
-  // Connection and Session state
+  // Session & Operative Identity
   const [hasJoined, setHasJoined] = useState<boolean>(false);
-  const [isConnected, setIsConnected] = useState<boolean>(false);
-  const [playerId, setPlayerId] = useState<string>('');
+  const [playerId, setPlayerId] = useState<string>('solo-local-player');
   const [playerName, setPlayerName] = useState<string>(() => {
-    const sessionName = sessionStorage.getItem('be_player_name');
-    if (sessionName) return sessionName;
-    const newName = `Agent-${Math.floor(Math.random() * 900 + 100)}`;
-    sessionStorage.setItem('be_player_name', newName);
-    return newName;
+    try {
+      const saved = sessionStorage.getItem('be_player_name') || localStorage.getItem('be_player_name');
+      if (saved) return saved;
+      const generated = `Agent-${Math.floor(Math.random() * 900 + 100)}`;
+      sessionStorage.setItem('be_player_name', generated);
+      return generated;
+    } catch {
+      return `Agent-${Math.floor(Math.random() * 900 + 100)}`;
+    }
   });
   const [currentHeroId, setCurrentHeroId] = useState<HeroId>(() => {
-    const saved = (localStorage.getItem('be_hero_id') as HeroId) || 'assault';
-    if (saved === 'bastion') return 'marksman';
-    if (saved === 'mirage' || saved === 'valkyrie') return 'sniper';
-    if (saved === 'titan' || saved === 'stalker') return 'assault';
-    if (['sniper', 'shotgun', 'assault', 'marksman'].includes(saved)) return saved;
+    try {
+      const saved = (localStorage.getItem('be_hero_id') as HeroId) || 'assault';
+      if (saved === 'bastion') return 'marksman';
+      if (saved === 'mirage' || saved === 'valkyrie') return 'sniper';
+      if (saved === 'titan' || saved === 'stalker') return 'assault';
+      if (['sniper', 'shotgun', 'assault', 'marksman'].includes(saved)) return saved;
+    } catch {}
     return 'assault';
   });
-  const [roomId, setRoomId] = useState<string>(() => {
-    const params = new URLSearchParams(window.location.search);
-    return params.get('room') || 'public-arena';
-  });
 
-  // World and game state
+  const [roomId, setRoomId] = useState<string>('solo-arena');
+  const [gameMode, setGameMode] = useState<GameMode>('ffa');
+  const [mapId, setMapId] = useState<MapId>('cyber-complex');
+
+  // Arena World State
   const [worldState, setWorldState] = useState<GameWorldState | null>(null);
   const [lastKillEvent, setLastKillEvent] = useState<KillEvent | null>(null);
   const [activeStreakEvent, setActiveStreakEvent] = useState<StreakEvent | null>(null);
-  const [gameMode, setGameMode] = useState<GameMode>('ffa');
-  const [playerTeam, setPlayerTeam] = useState<TeamId | undefined>(undefined);
-  const [enableBots, setEnableBots] = useState<boolean>(false);
   const [walls, setWalls] = useState<Wall[]>([]);
   const [bushes, setBushes] = useState<Bush[]>([]);
-  const [ping, setPing] = useState<number>(15);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isHeroSelectOpen, setIsHeroSelectOpen] = useState<boolean>(false);
 
-  // Economy, Shop, and Loadout State
+  // Economy, Shop & Loadout
   const [isShopOpen, setIsShopOpen] = useState<boolean>(false);
   const [playerCoins, setPlayerCoins] = useState<number>(() => getPlayerCoins());
   const [turretInventory, setTurretInventoryState] = useState<number>(() => getTurretInventory());
   const [equippedLoadout, setEquippedLoadout] = useState<{ weaponId: WeaponId; effectId: EffectId }>(() =>
     getEquippedLoadout()
   );
-  const [lastWinner, setLastWinner] = useState<string | null>(null);
-  const [coinsEarned, setCoinsEarned] = useState<number>(0);
+
+  // Persistent Async Leaderboard & Debrief Sync
+  const [leaderboardData, setLeaderboardData] = useState<LeaderboardData>(() => getLeaderboardData() || INITIAL_LEADERBOARD_DATA);
+  const [isRefreshingLeaderboard, setIsRefreshingLeaderboard] = useState<boolean>(false);
+  const [matchSummary, setMatchSummary] = useState<SoloMatchSummary | null>(null);
+  const [isSyncingScore, setIsSyncingScore] = useState<boolean>(false);
+  const [syncStatusText, setSyncStatusText] = useState<string>('Ready');
+  const [syncedRank, setSyncedRank] = useState<number | null>(null);
+
+  // Modals
   const [showDeployModal, setShowDeployModal] = useState<boolean>(false);
   const [showLastWeekWinners, setShowLastWeekWinners] = useState<boolean>(() => {
-    return !sessionStorage.getItem('be_seen_last_week_v2');
+    try {
+      return !sessionStorage.getItem('be_seen_last_week_v2');
+    } catch {
+      return false;
+    }
   });
-  const [leaderboardData, setLeaderboardData] = useState<LeaderboardData>(INITIAL_LEADERBOARD_DATA);
-  const [bountyAlert, setBountyAlert] = useState<{
-    targetName: string;
-    targetId: string;
-    rewardGold: number;
-    reason?: string;
-    sectorNumber?: number;
-  } | null>(null);
-  const [bountyClaimed, setBountyClaimed] = useState<{
-    killerName: string;
-    killerId: string;
-    victimName: string;
-    rewardGold: number;
-    sectorNumber?: number;
-  } | null>(null);
+  const [isLeaderboardOpen, setIsLeaderboardOpen] = useState<boolean>(false);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
+  const [isScoreboardOpen, setIsScoreboardOpen] = useState<boolean>(false);
 
-  // Sector 8 Teleportation & Bounty Lockout State
-  const [teleportCharges, setTeleportCharges] = useState<number>(5);
-  const [bountyTimeoutSeconds, setBountyTimeoutSeconds] = useState<number>(0);
-  const [teleportAlert, setTeleportAlert] = useState<{
-    playerName: string;
-    playerId: string;
-    isResident: boolean;
-    homeSector: number;
-    timestamp: number;
-  } | null>(null);
-
-  // Sync leaderboards & persistent player tokens from database
-  useEffect(() => {
-    fetch('/api/leaderboard')
-      .then((res) => res.json())
-      .then((data) => {
-        if (data && data.leaderboard) {
-          setLeaderboardData(data.leaderboard);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
-  const fetchPlayerStatus = useCallback((cName: string) => {
-    if (!cName) return;
-    fetch(`/api/player/timeout/${encodeURIComponent(cName)}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.isTimedOut && data.secondsRemaining > 0) {
-          setBountyTimeoutSeconds(data.secondsRemaining);
-        } else {
-          setBountyTimeoutSeconds(0);
-        }
-      })
-      .catch(() => {});
-
-    fetch(`/api/player/${encodeURIComponent(cName)}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (data?.profile) {
-          if (data.profile.teleportCharges !== undefined) {
-            setTeleportCharges(data.profile.teleportCharges);
-          }
-          if (data.profile.tokens !== undefined) {
-            setPlayerCoins(data.profile.tokens);
-          }
-        }
-      })
-      .catch(() => {});
-  }, []);
+  // Refs for 60fps engine loop
+  const playerNameRef = useRef<string>(playerName);
+  const currentHeroIdRef = useRef<HeroId>(currentHeroId);
+  const playerIdRef = useRef<string>('solo-local-player');
+  const worldStateRef = useRef<GameWorldState | null>(null);
+  const wallsRef = useRef<Wall[]>([]);
+  const bushesRef = useRef<Bush[]>([]);
+  const keysPressed = useRef<Record<string, boolean>>({});
+  const mousePos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const touchMove = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const touchAimAngle = useRef<number | null>(null);
 
   useEffect(() => {
-    fetchPlayerStatus(playerName);
-  }, [playerName, fetchPlayerStatus]);
-
-  useEffect(() => {
-    if (bountyTimeoutSeconds <= 0) return;
-    const interval = setInterval(() => {
-      setBountyTimeoutSeconds((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [bountyTimeoutSeconds]);
-
-  const handleRechargeTeleport = useCallback(() => {
-    fetch('/api/teleport/recharge', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ callsign: playerName, amount: 5 }),
-    })
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.success && data.chargesRemaining !== undefined) {
-          setTeleportCharges(data.chargesRemaining);
-          sounds.playTeleport();
-        }
-      })
-      .catch(() => {});
+    playerNameRef.current = playerName;
   }, [playerName]);
 
-  // Automatic orientation switch on touch for mobile phones
+  useEffect(() => {
+    currentHeroIdRef.current = currentHeroId;
+  }, [currentHeroId]);
+
+  const fetchLeaderboard = useCallback(async () => {
+    setIsRefreshingLeaderboard(true);
+    try {
+      const res = await fetch('/api/leaderboard');
+      if (res.ok) {
+        const data = await res.json();
+        if (data?.leaderboard) {
+          const clean = sanitizeLeaderboardPayload(data.leaderboard);
+          setLeaderboardData(clean);
+          saveLeaderboardData(clean);
+        }
+      }
+    } catch {
+      // Keep local fallback leaderboard if offline
+    } finally {
+      setIsRefreshingLeaderboard(false);
+    }
+  }, []);
+
+  // Load leaderboard & persistent operative profile on startup
+  useEffect(() => {
+    fetchLeaderboard();
+    if (playerName) {
+      fetch(`/api/player/${encodeURIComponent(playerName)}`)
+        .then((r) => r.json())
+        .then((data) => {
+          if (data?.profile?.tokens !== undefined) {
+            setPlayerCoins(data.profile.tokens);
+          }
+        })
+        .catch(() => {});
+    }
+  }, [fetchLeaderboard, playerName]);
+
+  // Mobile landscape prompt on touch
   useEffect(() => {
     const handleFirstTouchLandscape = () => {
       if (isTouchDevice() && !isCurrentlyLandscape()) {
@@ -206,28 +202,6 @@ export default function App() {
       window.removeEventListener('click', handleFirstTouchLandscape);
     };
   }, []);
-
-  // Scoreboard and Spectator state
-  const [isScoreboardOpen, setIsScoreboardOpen] = useState<boolean>(false);
-  const [isSpectator, setIsSpectator] = useState<boolean>(false);
-  const [spectatedPlayerId, setSpectatedPlayerId] = useState<string | null>(null);
-  const isSpectatorRef = useRef<boolean>(false);
-  const spectatedPlayerIdRef = useRef<string | null>(null);
-
-  // Synchronous refs for smooth 60fps render loop without re-renders
-  const playerIdRef = useRef<string>('');
-  const worldStateRef = useRef<GameWorldState | null>(null);
-  const wallsRef = useRef<Wall[]>([]);
-  const bushesRef = useRef<Bush[]>([]);
-
-  // Local input state tracking
-  const keysPressed = useRef<{ [key: string]: boolean }>({});
-  const mousePos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const touchMove = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const touchAimAngle = useRef<number | null>(null);
-  const previousHp = useRef<number>(0);
-  const lastInputSendTime = useRef<number>(0);
-  const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Initialize Canvas Renderer
   useEffect(() => {
@@ -246,394 +220,241 @@ export default function App() {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
-  // Connect to WebSocket Server
-  const connectWebSocket = useCallback(
-    (
-      name: string,
-      room: string,
-      hero: HeroId,
-      mode?: GameMode,
-      team?: TeamId,
-      bots?: boolean,
-      spectate?: boolean,
-      homeSector?: number,
-      isTeleport?: boolean
-    ) => {
-      if (reconnectTimer.current) {
-        clearTimeout(reconnectTimer.current);
-        reconnectTimer.current = null;
+  const syncMatchScoreToLeaderboard = useCallback(
+    async (summary: SoloMatchSummary, activeCallsign: string, heroUsed: HeroId, activeRoomId: string) => {
+      setIsSyncingScore(true);
+      setSyncStatusText('Submitting run to global leaderboard...');
+      setSyncedRank(null);
+
+      // Update local coin economy immediately
+      if (summary.coinsAwarded > 0) {
+        const updatedCoins = addPlayerCoins(summary.coinsAwarded);
+        setPlayerCoins(updatedCoins);
       }
 
-      if (wsRef.current) {
-        const oldWs = wsRef.current;
-        oldWs.onopen = null;
-        oldWs.onmessage = null;
-        oldWs.onerror = null;
-        oldWs.onclose = null;
-        try {
-          oldWs.close();
-        } catch {
-          // ignore
+      // Local safety net so offline testing still reflects player score immediately
+      const localUpdated = recordPlayerMatchResult({
+        playerName: activeCallsign,
+        heroId: heroUsed,
+        kills: summary.kills,
+        deaths: summary.deaths,
+        score: summary.score,
+        isWin: summary.isVictory,
+      });
+      setLeaderboardData(localUpdated);
+
+      try {
+        const isSector8 = activeRoomId.toLowerCase().includes('sector-8');
+        const res = await fetch('/api/leaderboard/submit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: activeCallsign,
+            score: summary.score,
+            kills: summary.kills,
+            deaths: summary.deaths,
+            wins: summary.isVictory ? 1 : 0,
+            heroId: heroUsed,
+            coinsAwarded: summary.coinsAwarded,
+            roomId: activeRoomId,
+            sectorNumber: isSector8 ? 8 : undefined,
+            isBot: false,
+          }),
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.leaderboard) {
+            const clean = sanitizeLeaderboardPayload(data.leaderboard);
+            setLeaderboardData(clean);
+            saveLeaderboardData(clean);
+            const found = clean.thisWeek.find(
+              (entry) => entry.name.toUpperCase() === activeCallsign.trim().toUpperCase()
+            );
+            setSyncedRank(found ? found.rank : null);
+          }
+          if (data?.profile?.tokens !== undefined) {
+            setPlayerCoins(data.profile.tokens);
+          }
+          setSyncStatusText('Persisted to Global Standings');
+        } else {
+          setSyncStatusText('Saved locally (server unavailable)');
         }
-        wsRef.current = null;
+      } catch {
+        setSyncStatusText('Saved locally (offline fallback)');
+      } finally {
+        setIsSyncingScore(false);
       }
-
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const wsUrl = `${protocol}//${window.location.host}/ws`;
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setIsConnected(true);
-        const joinMsg: ClientMessage = {
-          type: 'join',
-          name,
-          heroId: hero,
-          roomId: room,
-          team,
-          gameMode: mode,
-          enableBots: bots,
-          isSpectator: spectate,
-          homeSector,
-          isTeleport,
-        };
-        ws.send(JSON.stringify(joinMsg));
-
-        // Sync initial player loadout & turret stock with server
-        const currentLoadout = getEquippedLoadout();
-        const currentTurrets = getTurretInventory();
-        ws.send(
-          JSON.stringify({
-            type: 'equip_loadout',
-            weaponId: currentLoadout.weaponId,
-            effectId: currentLoadout.effectId,
-          })
-        );
-        ws.send(
-          JSON.stringify({
-            type: 'add_turrets',
-            count: currentTurrets,
-          })
-        );
-
-        // Start periodic ping measurement
-        const pingInterval = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'ping', clientTime: performance.now() }));
-          }
-        }, 2000);
-
-        ws.addEventListener('close', () => clearInterval(pingInterval));
-      };
-
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data) as ServerMessage;
-
-          if (msg.type === 'init') {
-            playerIdRef.current = msg.playerId;
-            worldStateRef.current = msg.world;
-            wallsRef.current = msg.walls;
-            bushesRef.current = msg.bushes;
-            setPlayerId(msg.playerId);
-            setWorldState(msg.world);
-            setWalls(msg.walls);
-            setBushes(msg.bushes);
-            setRoomId(msg.roomId);
-            if (msg.isSpectator) {
-              setIsSpectator(true);
-              isSpectatorRef.current = true;
-            }
-          } else if (msg.type === 'world_update') {
-            worldStateRef.current = msg.world;
-            setWorldState(msg.world);
-
-            const myId = playerIdRef.current;
-            const localP = msg.world.players[myId];
-            if (localP && rendererRef.current) {
-              if (previousHp.current > 0 && localP.hp < previousHp.current) {
-                const diff = previousHp.current - localP.hp;
-                sounds.playHit(localP.armor > 0);
-                rendererRef.current.addDamageText(localP.x, localP.y, Math.round(diff), localP.armor > 0);
-                rendererRef.current.addImpactSparks(localP.x, localP.y, '#ef4444');
-              }
-              previousHp.current = localP.hp;
-            }
-
-            // Gunshot audio for players shooting
-            for (const pId in msg.world.players) {
-              const p = msg.world.players[pId];
-              if (p.isShooting && Math.random() < 0.35) {
-                const isLocal = p.id === myId;
-                sounds.playGunshot(p.heroId, isLocal);
-                if (rendererRef.current) {
-                  rendererRef.current.addMuzzleFlash(p.x, p.y, p.angle, HERO_DEFINITIONS[p.heroId].color);
-                }
-              }
-            }
-          } else if (msg.type === 'pong') {
-            const rtt = Math.round(performance.now() - msg.clientTime);
-            setPing(rtt);
-          } else if (msg.type === 'kill') {
-            setLastKillEvent(msg.kill);
-            if (msg.kill.killerId === playerIdRef.current) {
-              sounds.playKill();
-            }
-          } else if (msg.type === 'streak') {
-            setActiveStreakEvent(msg.streak);
-          } else if (msg.type === 'bounty_alert') {
-            setBountyAlert({
-              targetName: msg.targetName,
-              targetId: msg.targetId,
-              rewardGold: msg.rewardGold,
-              reason: msg.reason,
-              sectorNumber: msg.sectorNumber,
-            });
-            sounds.playBountyAlert();
-            setTimeout(() => setBountyAlert(null), 7000);
-          } else if (msg.type === 'bounty_claimed') {
-            setBountyClaimed({
-              killerName: msg.killerName,
-              killerId: msg.killerId,
-              victimName: msg.victimName,
-              rewardGold: msg.rewardGold,
-              sectorNumber: msg.sectorNumber,
-            });
-            sounds.playBountyClaimed();
-            setTimeout(() => setBountyClaimed(null), 7000);
-          } else if (msg.type === 'teleport_arrival') {
-            setTeleportAlert({
-              playerName: msg.playerName,
-              playerId: msg.playerId,
-              isResident: msg.isResident,
-              homeSector: msg.homeSector,
-              timestamp: msg.timestamp || Date.now(),
-            });
-            if (!msg.isResident) {
-              sounds.playIntruderAlert();
-            } else {
-              sounds.playTeleport();
-            }
-            setTimeout(() => {
-              setTeleportAlert((current) => (current && current.timestamp === msg.timestamp ? null : current));
-            }, 6500);
-          } else if (msg.type === 'bounty_timeout') {
-            setBountyTimeoutSeconds(msg.timeoutSeconds);
-            if (msg.timeoutSeconds > 0) {
-              sounds.playDeath();
-            }
-          } else if (msg.type === 'match_ended') {
-            setLastWinner(msg.winner);
-            setCoinsEarned(msg.coinsAwarded || 0);
-            setPlayerCoins(getPlayerCoins());
-          }
-        } catch (err) {
-          console.error('Error handling WS message in client:', err);
-        }
-      };
-
-      ws.onclose = () => {
-        setIsConnected(false);
-        // Automatic reconnection retry
-        if (reconnectTimer.current) clearTimeout(reconnectTimer.current);
-        reconnectTimer.current = setTimeout(() => {
-          if (!wsRef.current || wsRef.current.readyState === WebSocket.CLOSED) {
-            connectWebSocket(name, room, hero);
-          }
-        }, 1500);
-      };
-
-      ws.onerror = () => {
-        // Suppress browser error noise on normal socket closure or negotiation
-      };
     },
     []
   );
 
-  // Auto-connect and deploy into combat if already joined, or cleanup on unmount
-  useEffect(() => {
-    if (hasJoined) {
-      connectWebSocket(playerName, roomId, currentHeroId);
-    }
+  // Start / Restart a Solo Match
+  const startSoloMatch = useCallback(
+    (config: {
+      mapId: MapId;
+      gameMode: GameMode;
+      roomId?: string;
+      team?: TeamId;
+      heroId?: HeroId;
+      playerNameOverride?: string;
+    }) => {
+      requestLandscapeMode().catch(() => {});
 
-    return () => {
-      if (reconnectTimer.current) {
-        clearTimeout(reconnectTimer.current);
-        reconnectTimer.current = null;
-      }
-      if (wsRef.current) {
-        const oldWs = wsRef.current;
-        oldWs.onopen = null;
-        oldWs.onmessage = null;
-        oldWs.onerror = null;
-        oldWs.onclose = null;
-        try {
-          oldWs.close();
-        } catch {
-          // ignore
+      const activeName = (config.playerNameOverride || playerNameRef.current || 'Agent').trim().slice(0, 16);
+      const activeHero = config.heroId || currentHeroIdRef.current || 'assault';
+      const activeRoom = config.roomId || `solo-${config.gameMode}`;
+      const loadout = getEquippedLoadout();
+      const turretStock = getTurretInventory();
+
+      setPlayerName(activeName);
+      setCurrentHeroId(activeHero);
+      setGameMode(config.gameMode);
+      setMapId(config.mapId);
+      setRoomId(activeRoom);
+      setMatchSummary(null);
+      setLastKillEvent(null);
+      setActiveStreakEvent(null);
+      setSyncedRank(null);
+      setIsScoreboardOpen(false);
+      setShowDeployModal(false);
+
+      const engine = new SoloGameEngine(
+        {
+          playerName: activeName,
+          heroId: activeHero,
+          gameMode: config.gameMode,
+          mapId: config.mapId,
+          team: config.team,
+          weaponId: loadout.weaponId,
+          effectId: loadout.effectId,
+          turretCount: turretStock,
+          roomId: activeRoom,
+        },
+        {
+          onKill: (kill) => {
+            setLastKillEvent(kill);
+            if (kill.killerId === 'solo-local-player') {
+              sounds.playKill();
+              const target = engineRef.current?.players[kill.victimId];
+              if (target && rendererRef.current) {
+                const vHero = HERO_DEFINITIONS[kill.victimHero] || HERO_DEFINITIONS.assault;
+                rendererRef.current.addJuicyKillSplatter(target.x, target.y, vHero.color);
+              }
+            }
+          },
+          onStreak: (streak) => {
+            setActiveStreakEvent(streak);
+          },
+          onShot: (heroId, isLocal, x, y, angle, color) => {
+            if (isLocal || Math.random() < 0.45) {
+              sounds.playGunshot(heroId, isLocal);
+            }
+            rendererRef.current?.addMuzzleFlash(x, y, angle, color);
+          },
+          onPlayerDamaged: (x, y, damage, isArmor) => {
+            sounds.playHit(isArmor);
+            rendererRef.current?.addDamageText(x, y, Math.round(damage), isArmor);
+            rendererRef.current?.addImpactSparks(x, y, '#ef4444');
+          },
+          onExplosion: (x, y) => {
+            rendererRef.current?.addImpactSparks(x, y, '#f97316');
+          },
+          onMatchEnd: (summary) => {
+            setMatchSummary(summary);
+            syncMatchScoreToLeaderboard(summary, activeName, currentHeroIdRef.current, activeRoom);
+          },
         }
-        wsRef.current = null;
-      }
-    };
+      );
+
+      engineRef.current = engine;
+      playerIdRef.current = engine.localPlayerId;
+      wallsRef.current = engine.walls;
+      bushesRef.current = engine.bushes;
+      const initialWorld = engine.getWorldState();
+      worldStateRef.current = initialWorld;
+
+      setPlayerId(engine.localPlayerId);
+      setWalls(engine.walls);
+      setBushes(engine.bushes);
+      setWorldState(initialWorld);
+      setHasJoined(true);
+    },
+    [syncMatchScoreToLeaderboard]
+  );
+
+  const handleFinishAndSync = useCallback(() => {
+    engineRef.current?.finishAndSyncEarly();
   }, []);
 
-  // Handle Joining from Lobby
-  const handleJoinLobby = (
-    name: string,
-    room: string,
-    hero: HeroId,
-    mode: GameMode,
-    team?: TeamId,
-    bots?: boolean,
-    spectate?: boolean,
-    homeSector?: number,
-    isTeleport?: boolean
-  ) => {
-    requestLandscapeMode().catch(() => {});
-    setPlayerName(name);
-    setRoomId(room);
-    setCurrentHeroId(hero);
-    setGameMode(mode);
-    setPlayerTeam(team);
-    setEnableBots(Boolean(bots));
-    setIsSpectator(Boolean(spectate));
-    isSpectatorRef.current = Boolean(spectate);
-    sessionStorage.setItem('be_player_name', name);
-    localStorage.setItem('be_hero_id', hero);
-    setHasJoined(true);
-    connectWebSocket(name, room, hero, mode, team, bots, spectate, homeSector, isTeleport);
-  };
-
-  // Cycle Spectator Target Operative
-  const handleNextSpectate = useCallback(() => {
-    const players = worldStateRef.current?.players;
-    if (!players) return;
-    const playerList = Object.values(players) as PlayerState[];
-    const alivePlayers = playerList.filter((p) => p.isAlive);
-    if (alivePlayers.length === 0) return;
-    const currentIdx = alivePlayers.findIndex((p) => p.id === spectatedPlayerIdRef.current);
-    const nextIdx = (currentIdx + 1) % alivePlayers.length;
-    const nextId = alivePlayers[nextIdx].id;
-    setSpectatedPlayerId(nextId);
-    spectatedPlayerIdRef.current = nextId;
-  }, []);
-
-  const handlePrevSpectate = useCallback(() => {
-    const players = worldStateRef.current?.players;
-    if (!players) return;
-    const playerList = Object.values(players) as PlayerState[];
-    const alivePlayers = playerList.filter((p) => p.isAlive);
-    if (alivePlayers.length === 0) return;
-    const currentIdx = alivePlayers.findIndex((p) => p.id === spectatedPlayerIdRef.current);
-    const prevIdx = (currentIdx - 1 + alivePlayers.length) % alivePlayers.length;
-    const prevId = alivePlayers[prevIdx].id;
-    setSpectatedPlayerId(prevId);
-    spectatedPlayerIdRef.current = prevId;
-  }, []);
-
-  // Toggle Bots In-Game (Strictly restricted to Training Mode)
-  const handleToggleBots = () => {
-    const activeMode = worldState?.gameMode || gameMode;
-    if (activeMode !== 'training') {
-      return;
-    }
-    const nextVal = !worldState?.enableBots;
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'toggle_bots', enableBots: nextVal }));
-    }
-  };
-
-  // Switch Hero
-  const handleSelectHero = (heroId: HeroId) => {
-    setCurrentHeroId(heroId);
-    localStorage.setItem('be_hero_id', heroId);
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'select_hero', heroId }));
-    }
-  };
-
-  // Use Special Ability
-  const handleUseAbility = () => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'use_ability' }));
-      sounds.playAbility();
-    }
-  };
-
-  // Reload
-  const handleReload = () => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'reload' }));
-      sounds.playReload();
-    }
-  };
-
-  // Audio mute toggle
-  const handleToggleMute = () => {
-    const muted = sounds.toggleMute();
-    setIsMuted(muted);
-  };
-
-  // Return to Main Menu (especially for Battle Royale elimination)
   const handleReturnToMenu = useCallback(() => {
-    if (wsRef.current) {
-      const oldWs = wsRef.current;
-      oldWs.onopen = null;
-      oldWs.onmessage = null;
-      oldWs.onerror = null;
-      oldWs.onclose = null;
-      try {
-        oldWs.close();
-      } catch {
-        // ignore
-      }
-      wsRef.current = null;
-    }
+    engineRef.current = null;
+    worldStateRef.current = null;
     setHasJoined(false);
     setWorldState(null);
+    setMatchSummary(null);
+    setLastKillEvent(null);
+    setActiveStreakEvent(null);
+    fetchLeaderboard();
+  }, [fetchLeaderboard]);
+
+  const handleSelectHero = useCallback((heroId: HeroId) => {
+    setCurrentHeroId(heroId);
+    try {
+      localStorage.setItem('be_hero_id', heroId);
+    } catch {}
+    engineRef.current?.selectHero(heroId);
   }, []);
 
-  // Deploy Sentry Turret
+  const handleUseAbility = useCallback(() => {
+    if (!engineRef.current) return;
+    engineRef.current.useAbility();
+    sounds.playAbility();
+  }, []);
+
+  const handleReload = useCallback(() => {
+    if (!engineRef.current) return;
+    engineRef.current.reload();
+    sounds.playReload();
+  }, []);
+
   const handleDeployTurret = useCallback(() => {
-    if (turretInventory <= 0) return;
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'place_turret' }));
-      const newCount = Math.max(0, turretInventory - 1);
-      setTurretInventory(newCount);
-      setTurretInventoryState(newCount);
+    if (!engineRef.current || turretInventory <= 0) return;
+    if (engineRef.current.deployTurret()) {
+      const nextCount = Math.max(0, turretInventory - 1);
+      setTurretInventory(nextCount);
+      setTurretInventoryState(nextCount);
       sounds.playAbility();
     }
   }, [turretInventory]);
 
-  // Cast Vote for Next Map / Game Mode
-  const handleCastVote = useCallback((mapId: string, mode: GameMode) => {
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'cast_vote', mapId, gameMode: mode }));
+  const handleThrowGrenade = useCallback(() => {
+    if (!engineRef.current) return;
+    if (engineRef.current.throwGrenade()) {
+      sounds.playAbility();
     }
   }, []);
 
-  // Update loadout and notify server if connected
+  const handleToggleMute = useCallback(() => {
+    const muted = sounds.toggleMute();
+    setIsMuted(muted);
+  }, []);
+
   const handleEquipChange = (weaponId: WeaponId, effectId: EffectId) => {
     setEquippedLoadout({ weaponId, effectId });
     saveEquippedLoadout(weaponId, effectId);
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'equip_loadout', weaponId, effectId }));
-    }
+    engineRef.current?.equipLoadout(weaponId, effectId);
   };
 
-  // When purchasing turrets in Shop
   const handleTurretBuy = (newCount: number) => {
     setTurretInventoryState(newCount);
     setPlayerCoins(getPlayerCoins());
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'add_turrets', count: newCount }));
-    }
+    engineRef.current?.setTurrets(newCount);
   };
 
   // Keyboard & Mouse Listeners
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Ignore if typing in input
       if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
 
       if (e.key === 'Tab') {
@@ -651,18 +472,6 @@ export default function App() {
 
       keysPressed.current[e.key.toLowerCase()] = true;
 
-      // Spectator navigation shortcuts
-      if (isSpectatorRef.current) {
-        if (e.key === 'ArrowRight' || e.key === 'e' || e.key === 'E') {
-          handleNextSpectate();
-          return;
-        }
-        if (e.key === 'ArrowLeft' || e.key === 'q' || e.key === 'Q') {
-          handlePrevSpectate();
-          return;
-        }
-      }
-
       if (e.code === 'Space') {
         e.preventDefault();
         handleUseAbility();
@@ -670,6 +479,8 @@ export default function App() {
         handleReload();
       } else if (e.key.toLowerCase() === 't') {
         handleDeployTurret();
+      } else if (e.key.toLowerCase() === 'g') {
+        handleThrowGrenade();
       } else if (e.key.toLowerCase() === 'h') {
         setIsHeroSelectOpen((prev) => !prev);
       } else if (e.key.toLowerCase() === 'm') {
@@ -702,88 +513,90 @@ export default function App() {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('mousemove', handleMouseMove);
     };
-  }, [handleNextSpectate, handlePrevSpectate]);
+  }, [handleDeployTurret, handleReload, handleSelectHero, handleThrowGrenade, handleToggleMute, handleUseAbility]);
 
-  // Game Render and Input Dispatch Loop
+  // 60fps Solo Combat Simulation & Canvas Render Loop
   useEffect(() => {
+    if (!hasJoined) return;
     let animId: number;
+    let lastFrameTime = performance.now();
+    let lastHudSync = 0;
 
-    const loop = () => {
+    const loop = (now: number) => {
       animId = requestAnimationFrame(loop);
 
-      const currentWorld = worldStateRef.current;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
+      lastFrameTime = now;
+
+      const engine = engineRef.current;
+      if (!engine) return;
+
       const myId = playerIdRef.current;
-      const localPlayer = currentWorld?.players[myId];
+      const localPlayer = engine.players[myId];
 
-      // 1. Calculate and Send Player Input to Server (Only for combatants, not spectators)
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN && !isSpectatorRef.current) {
-        const now = performance.now();
-        if (now - lastInputSendTime.current >= 25) {
-          // ~40Hz input updates for ultra-responsive movement
-          let moveX = 0;
-          let moveY = 0;
+      // 1. Gather Movement & Aim Input
+      let moveX = 0;
+      let moveY = 0;
+      if (keysPressed.current['w'] || keysPressed.current['arrowup']) moveY -= 1;
+      if (keysPressed.current['s'] || keysPressed.current['arrowdown']) moveY += 1;
+      if (keysPressed.current['a'] || keysPressed.current['arrowleft']) moveX -= 1;
+      if (keysPressed.current['d'] || keysPressed.current['arrowright']) moveX += 1;
 
-          if (keysPressed.current['w'] || keysPressed.current['arrowup']) moveY -= 1;
-          if (keysPressed.current['s'] || keysPressed.current['arrowdown']) moveY += 1;
-          if (keysPressed.current['a'] || keysPressed.current['arrowleft']) moveX -= 1;
-          if (keysPressed.current['d'] || keysPressed.current['arrowright']) moveX += 1;
-
-          // Touch joystick overrides if active
-          if (touchMove.current.x !== 0 || touchMove.current.y !== 0) {
-            moveX = touchMove.current.x;
-            moveY = touchMove.current.y;
-          }
-
-          // Calculate Aim Angle: mouse > touch > movement direction > previous angle
-          let aimAngle = localPlayer?.angle || 0;
-          if (touchAimAngle.current !== null) {
-            aimAngle = touchAimAngle.current;
-          } else if (mousePos.current.x !== 0 || mousePos.current.y !== 0) {
-            const screenCenterX = window.innerWidth / 2;
-            const screenCenterY = window.innerHeight / 2;
-            aimAngle = Math.atan2(mousePos.current.y - screenCenterY, mousePos.current.x - screenCenterX);
-          } else if (moveX !== 0 || moveY !== 0) {
-            aimAngle = Math.atan2(moveY, moveX);
-          }
-
-          const isSprint = !!keysPressed.current['shift'];
-
-          const inputMsg: ClientMessage = {
-            type: 'input',
-            moveX,
-            moveY,
-            angle: aimAngle,
-            isSprint,
-          };
-          wsRef.current.send(JSON.stringify(inputMsg));
-          lastInputSendTime.current = now;
-        }
+      if (touchMove.current.x !== 0 || touchMove.current.y !== 0) {
+        moveX = touchMove.current.x;
+        moveY = touchMove.current.y;
       }
 
-      // 2. Render Canvas Game World
-      if (rendererRef.current && currentWorld) {
-        const isRadarActive = localPlayer?.abilityActive?.type === 'scan';
+      let aimAngle = localPlayer?.angle || 0;
+      if (touchAimAngle.current !== null) {
+        aimAngle = touchAimAngle.current;
+      } else if (mousePos.current.x !== 0 || mousePos.current.y !== 0) {
+        const screenCenterX = window.innerWidth / 2;
+        const screenCenterY = window.innerHeight / 2;
+        aimAngle = Math.atan2(mousePos.current.y - screenCenterY, mousePos.current.x - screenCenterX);
+      } else if (moveX !== 0 || moveY !== 0) {
+        aimAngle = Math.atan2(moveY, moveX);
+      }
+
+      const isSprint = Boolean(keysPressed.current['shift']);
+      engine.setLocalInput(moveX, moveY, aimAngle, isSprint);
+
+      // 2. Step Physics, AI Bots, Bullets, Grenades & Safezone
+      engine.tick(dt);
+
+      const latestWorld = engine.getWorldState();
+      worldStateRef.current = latestWorld;
+
+      // Throttle React HUD sync (~16Hz) while rendering canvas at 60fps
+      if (now - lastHudSync >= 60) {
+        lastHudSync = now;
+        setWorldState(latestWorld);
+      }
+
+      // 3. Render Canvas Game World
+      if (rendererRef.current) {
+        const updatedLocal = latestWorld.players[myId];
+        const isRadarActive = updatedLocal?.abilityActive?.type === 'scan';
         rendererRef.current.render(
           myId,
-          currentWorld.players,
-          currentWorld.bullets,
-          currentWorld.pickups,
+          latestWorld.players,
+          latestWorld.bullets,
+          latestWorld.pickups,
           wallsRef.current,
           bushesRef.current,
-          currentWorld.soundEchoes,
+          latestWorld.soundEchoes,
           isRadarActive,
-          currentWorld.turrets,
-          currentWorld.safeZone,
-          spectatedPlayerIdRef.current || undefined
+          latestWorld.turrets,
+          latestWorld.safeZone
         );
       }
     };
 
     animId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(animId);
-  }, []);
+  }, [hasJoined]);
 
-  const activeHero = HERO_DEFINITIONS[currentHeroId] || HERO_DEFINITIONS.stalker;
+  const activeHero = HERO_DEFINITIONS[currentHeroId] || HERO_DEFINITIONS.assault;
   const localPlayerState = worldState?.players[playerId];
 
   return (
@@ -812,47 +625,42 @@ export default function App() {
         }`}
       />
 
-      {/* Tactical HUD (Only visible once joined) */}
+      {/* Tactical HUD */}
       {hasJoined && (
         <TacticalHUD
           player={localPlayerState}
           hero={activeHero}
           kills={worldState?.recentKills || []}
           allPlayers={worldState?.players || {}}
-          ping={ping}
+          ping={0}
           roomId={roomId}
           isMuted={isMuted}
           gameMode={worldState?.gameMode || gameMode}
           teamScores={worldState?.teamScores}
-          enableBots={worldState?.enableBots ?? enableBots}
-          turretInventory={turretInventory}
+          enableBots={true}
+          turretInventory={localPlayerState?.turretInventory ?? turretInventory}
           playerCoins={playerCoins}
+          coinsEarnedMatch={matchSummary?.coinsAwarded || 0}
           safeZone={worldState?.safeZone}
-          connectedPlayerCount={worldState?.connectedPlayersCount}
-          maxServerCapacity={worldState?.maxServerCapacity || 10}
-          spectatorCount={worldState?.spectatorCount || 0}
-          isSpectator={isSpectator}
-          spectatedPlayer={spectatedPlayerId ? worldState?.players[spectatedPlayerId] : undefined}
+          matchTimeRemaining={worldState?.matchTimeRemaining}
           sectorMmoInfo={worldState?.sectorMmoInfo}
-          teleportAlert={teleportAlert}
-          bountyAlert={bountyAlert}
-          bountyClaimed={bountyClaimed}
+          onFinishAndSync={handleFinishAndSync}
           onOpenScoreboard={() => setIsScoreboardOpen(true)}
-          onNextSpectate={handleNextSpectate}
-          onPrevSpectate={handlePrevSpectate}
+          onOpenLeaderboard={() => setIsLeaderboardOpen(true)}
+          onOpenAuthModal={() => setIsAuthModalOpen(true)}
           onToggleMute={handleToggleMute}
           onOpenHeroSelect={() => setIsHeroSelectOpen(true)}
           onSelectHero={handleSelectHero}
           onUseAbility={handleUseAbility}
           onReload={handleReload}
           onDeployTurret={handleDeployTurret}
+          onThrowGrenade={handleThrowGrenade}
           onOpenShop={() => setIsShopOpen(true)}
-          onToggleBots={handleToggleBots}
           onReturnToMenu={handleReturnToMenu}
         />
       )}
 
-      {/* Tactical Mini-Map Radar Overlay */}
+      {/* Tactical Mini-Map Radar */}
       {hasJoined && (
         <MiniMap
           player={localPlayerState || null}
@@ -867,18 +675,12 @@ export default function App() {
         />
       )}
 
-      {/* Kill Banner (Elimination notification) */}
-      {hasJoined && (
-        <KillBanner lastKill={lastKillEvent} localPlayerId={playerId} />
-      )}
+      {/* Kill & Killstreak Banners */}
+      {hasJoined && <KillBanner lastKill={lastKillEvent} localPlayerId={playerId} />}
+      {hasJoined && <KillstreakAnnouncer streakEvent={activeStreakEvent} localPlayerId={playerId} />}
 
-      {/* Multi-Kill & Killstreak Announcer Overlay */}
-      {hasJoined && (
-        <KillstreakAnnouncer streakEvent={activeStreakEvent} localPlayerId={playerId} />
-      )}
-
-      {/* Kill Screen Modal (When player is eliminated) */}
-      {hasJoined && localPlayerState && !localPlayerState.isAlive && (
+      {/* Respawn Overlay (only when run is still active) */}
+      {hasJoined && !matchSummary && localPlayerState && !localPlayerState.isAlive && (
         <KillScreenModal
           player={localPlayerState}
           lastKillEvent={lastKillEvent}
@@ -889,20 +691,28 @@ export default function App() {
         />
       )}
 
-      {/* Match End & Map/Mode Voting Modal */}
-      {hasJoined && worldState?.votingState?.isVoting && (
+      {/* Solo Match Debrief & Async Leaderboard Sync Modal */}
+      {hasJoined && matchSummary && (
         <MatchEndVoteModal
           localPlayer={localPlayerState || null}
-          votingState={worldState.votingState}
-          winner={lastWinner}
-          gameMode={worldState.gameMode || gameMode}
-          teamScores={worldState.teamScores}
-          onCastVote={handleCastVote}
-          coinsEarned={coinsEarned}
+          summary={matchSummary}
+          isSyncingScore={isSyncingScore}
+          syncStatusText={syncStatusText}
+          syncedRank={syncedRank}
+          leaderboardData={leaderboardData}
+          onDeployNext={(nextMap, nextMode) =>
+            startSoloMatch({
+              mapId: nextMap,
+              gameMode: nextMode,
+              roomId: roomId.includes('sector-8') ? 'sector-8' : `solo-${nextMode}`,
+            })
+          }
+          onOpenLeaderboard={() => setIsLeaderboardOpen(true)}
+          onReturnToMenu={handleReturnToMenu}
         />
       )}
 
-      {/* Mobile Touch Joysticks & Controls */}
+      {/* Mobile Touch Controls */}
       {hasJoined && (
         <TouchControls
           onMove={(x, y) => {
@@ -925,20 +735,22 @@ export default function App() {
         />
       )}
 
-      {/* Armory & Tactical Weapon Shop */}
+      {/* Armory Shop */}
       {isShopOpen && (
         <ShopModal
           onClose={() => {
             setIsShopOpen(false);
             setPlayerCoins(getPlayerCoins());
-            setTurretInventoryState(getTurretInventory());
+            const updatedTurrets = getTurretInventory();
+            setTurretInventoryState(updatedTurrets);
+            engineRef.current?.setTurrets(updatedTurrets);
           }}
           onEquipChange={handleEquipChange}
           onTurretBuy={handleTurretBuy}
         />
       )}
 
-      {/* Scoreboard / Online Players Roster Modal */}
+      {/* Arena Scoreboard Modal */}
       {hasJoined && (
         <ScoreboardModal
           isOpen={isScoreboardOpen}
@@ -948,19 +760,11 @@ export default function App() {
           gameMode={worldState?.gameMode || gameMode}
           teamScores={worldState?.teamScores}
           roomId={roomId}
-          spectatorCount={worldState?.spectatorCount || 0}
-          maxCapacity={worldState?.maxServerCapacity || 10}
-          onSpectatePlayer={(targetId) => {
-            setSpectatedPlayerId(targetId);
-            spectatedPlayerIdRef.current = targetId;
-            setIsSpectator(true);
-            isSpectatorRef.current = true;
-            setIsScoreboardOpen(false);
-          }}
+          maxCapacity={6}
         />
       )}
 
-      {/* Home Screen / Military Main Menu (Shown before joining) */}
+      {/* Home Screen / Command Center */}
       {!hasJoined && !showDeployModal && (
         <div className="fixed inset-0 z-40 overflow-y-auto">
           <MilitaryMainMenu
@@ -969,53 +773,57 @@ export default function App() {
             selectedHeroId={currentHeroId}
             onSelectHero={(heroId) => {
               setCurrentHeroId(heroId);
-              localStorage.setItem('be_hero_id', heroId);
+              try {
+                localStorage.setItem('be_hero_id', heroId);
+              } catch {}
             }}
             onUpdatePlayerName={(newName) => {
               setPlayerName(newName);
-              sessionStorage.setItem('be_player_name', newName);
+              try {
+                sessionStorage.setItem('be_player_name', newName);
+                localStorage.setItem('be_player_name', newName);
+              } catch {}
             }}
-            onJoinRoom={(targetRoomId, mode, asSpectator) => {
-              const isSector8 = targetRoomId.toLowerCase().includes('sector-8');
-              handleJoinLobby(
-                playerName,
-                targetRoomId,
-                currentHeroId,
-                mode,
-                undefined,
-                false,
-                asSpectator,
-                8,
-                isSector8
-              );
-            }}
+            onStartSoloMatch={(cfg) => startSoloMatch(cfg)}
+            onRefreshLeaderboard={fetchLeaderboard}
+            isRefreshingLeaderboard={isRefreshingLeaderboard}
             onOpenCustomLobby={() => setShowDeployModal(true)}
             onOpenShop={() => setIsShopOpen(true)}
             onOpenLastWeekWinners={() => setShowLastWeekWinners(true)}
+            onOpenAuthModal={() => setIsAuthModalOpen(true)}
             leaderboardData={leaderboardData}
           />
         </div>
       )}
 
-      {/* Custom Deploy & Character Briefing Modal */}
+      {/* Custom Solo Briefing Modal */}
       {!hasJoined && showDeployModal && (
         <div className="relative z-50">
           <JoinLobbyModal
             initialName={playerName}
             initialRoomId={roomId}
             initialHeroId={currentHeroId}
+            initialMapId={mapId}
             equippedWeaponId={equippedLoadout.weaponId}
             equippedEffectId={equippedLoadout.effectId}
             playerCoins={playerCoins}
             turretCount={turretInventory}
-            teleportCharges={teleportCharges}
-            bountyTimeoutSeconds={bountyTimeoutSeconds}
-            onRechargeTeleport={handleRechargeTeleport}
             onOpenShop={() => setIsShopOpen(true)}
             onOpenSettings={() => setShowDeployModal(false)}
-            onJoin={(name, room, hero, mode, team, bots, spectate, homeSector, isTeleport) => {
+            onJoin={(name, targetRoom, hero, mode, chosenMap, team) => {
               setShowDeployModal(false);
-              handleJoinLobby(name, room, hero, mode, team, bots, spectate, homeSector, isTeleport);
+              try {
+                sessionStorage.setItem('be_player_name', name);
+                localStorage.setItem('be_hero_id', hero);
+              } catch {}
+              startSoloMatch({
+                playerNameOverride: name,
+                roomId: targetRoom,
+                heroId: hero,
+                gameMode: mode,
+                mapId: chosenMap,
+                team,
+              });
             }}
           />
           <button
@@ -1027,18 +835,53 @@ export default function App() {
         </div>
       )}
 
-      {/* Last Week Winners Modal (Displayed when player returns to game, closable) */}
+      {/* Last Week Winners */}
       {showLastWeekWinners && (
         <LastWeekWinnersModal
           winners={leaderboardData.lastWeek}
           onClose={() => {
             setShowLastWeekWinners(false);
-            sessionStorage.setItem('be_seen_last_week_v2', 'true');
+            try {
+              sessionStorage.setItem('be_seen_last_week_v2', 'true');
+            } catch {}
           }}
         />
       )}
 
-      {/* Mobile Landscape Orientation Guard & Auto-Prompt */}
+      {/* Human-Only Async Global Leaderboard Modal */}
+      {isLeaderboardOpen && (
+        <LeaderboardModal
+          isOpen={isLeaderboardOpen}
+          onClose={() => setIsLeaderboardOpen(false)}
+          leaderboardData={leaderboardData}
+          data={leaderboardData}
+        />
+      )}
+
+      {/* Operative Authentication & Supabase Persistence Modal */}
+      <OperativeAuthModal
+        isOpen={isAuthModalOpen}
+        onClose={() => setIsAuthModalOpen(false)}
+        currentCallsign={playerName}
+        onCallsignChange={(newName) => {
+          setPlayerName(newName);
+          try {
+            sessionStorage.setItem('be_player_name', newName);
+            localStorage.setItem('be_player_name', newName);
+          } catch {}
+        }}
+        onLoginSuccess={(profile) => {
+          setPlayerName(profile.callsign);
+          try {
+            sessionStorage.setItem('be_player_name', profile.callsign);
+            localStorage.setItem('be_player_name', profile.callsign);
+          } catch {}
+          if (profile.tokens !== undefined) {
+            setPlayerCoins(profile.tokens);
+          }
+        }}
+      />
+
       <OrientationGuard />
     </div>
   );

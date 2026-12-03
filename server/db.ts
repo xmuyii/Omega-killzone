@@ -1,8 +1,10 @@
 import fs from 'fs';
 import path from 'path';
+import crypto from 'crypto';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { LeaderboardData, LeaderboardEntry, HeroId, MmoSectorLiveState, MmoCommanderOccupant, MmoBounty } from '../src/types/game';
 import { INITIAL_LEADERBOARD_DATA } from '../src/game/leaderboardData';
+import { isBotPlayer } from '../src/game/botUtils';
 
 export interface PlayerProfile {
   callsign: string;
@@ -15,6 +17,7 @@ export interface PlayerProfile {
   unlockedItems: string[];
   equippedHero: HeroId;
   updatedAt: number;
+  passcodeHash?: string;
   // Synced from persistent MMO 'players' table:
   mmoUserId?: string;
   mmoBaseName?: string;
@@ -33,18 +36,54 @@ export interface PlayerProfile {
   bountyTimeoutUntil?: number;
 }
 
-// Database directory & persistent backup files for local/standalone hosting (e.g. Railway without Supabase)
-const DATA_DIR = path.join(process.cwd(), 'data');
+export function sanitizeProfileForClient(profile: PlayerProfile): Omit<PlayerProfile, 'passcodeHash'> & { hasPasscode: boolean } {
+  const { passcodeHash, ...safeProfile } = profile;
+  return {
+    ...safeProfile,
+    hasPasscode: Boolean(passcodeHash),
+  };
+}
+
+function hashPasscode(passcode: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(passcode, salt, 64).toString('hex');
+  return `scrypt:${salt}:${derived}`;
+}
+
+function verifyPasscode(passcode: string, storedHash: string): boolean {
+  if (!storedHash) return false;
+  if (storedHash.startsWith('scrypt:')) {
+    const parts = storedHash.split(':');
+    if (parts.length !== 3) return false;
+    const [, salt, hexDigest] = parts;
+    const derived = crypto.scryptSync(passcode, salt, 64);
+    const expected = Buffer.from(hexDigest, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+  // Legacy plaintext compatibility fallback (re-hashed on login)
+  const a = Buffer.from(passcode);
+  const b = Buffer.from(storedHash);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// On Vercel Serverless, process.cwd() is read-only; only /tmp is writable.
+// True persistence across invocations comes from Supabase.
+const DATA_DIR = process.env.VERCEL
+  ? '/tmp/killzone-data'
+  : path.join(process.cwd(), 'data');
 const PROFILES_FILE = path.join(DATA_DIR, 'player_profiles.json');
 const LEADERBOARD_FILE = path.join(DATA_DIR, 'leaderboard.json');
 
-// Ensure data folder exists
-if (!fs.existsSync(DATA_DIR)) {
-  try {
+// Ensure writable data folder exists without crashing on read-only filesystems
+let canWriteDisk = false;
+try {
+  if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-  } catch (err) {
-    console.error('Could not create data directory:', err);
   }
+  canWriteDisk = true;
+} catch (err) {
+  console.warn('[Database] Data directory unavailable (serverless/read-only); relying on memory + Supabase.');
 }
 
 // Supabase lazy client
@@ -106,8 +145,16 @@ function loadDiskCache() {
 
   try {
     if (fs.existsSync(LEADERBOARD_FILE)) {
-      leaderboardCache = JSON.parse(fs.readFileSync(LEADERBOARD_FILE, 'utf-8'));
-      console.log('[Database] Loaded tournament leaderboards from persistent storage.');
+      const raw = JSON.parse(fs.readFileSync(LEADERBOARD_FILE, 'utf-8'));
+      const cleanList = (list?: LeaderboardEntry[]) =>
+        (Array.isArray(list) ? list : []).filter((e) => !isBotPlayer(e.name));
+      leaderboardCache = {
+        daily: cleanList(raw.daily),
+        thisWeek: cleanList(raw.thisWeek),
+        lastWeek: cleanList(raw.lastWeek),
+        allTime: cleanList(raw.allTime),
+      };
+      console.log('[Database] Loaded human tournament leaderboards from persistent storage.');
     }
   } catch (err) {
     console.warn('[Database] Could not load leaderboard from disk:', err);
@@ -118,6 +165,7 @@ loadDiskCache();
 
 // Flush profiles to persistent file
 function persistProfilesToDisk() {
+  if (!canWriteDisk) return;
   try {
     const obj: Record<string, PlayerProfile> = {};
     for (const [key, val] of playerProfilesCache.entries()) {
@@ -125,33 +173,38 @@ function persistProfilesToDisk() {
     }
     fs.writeFileSync(PROFILES_FILE, JSON.stringify(obj, null, 2), 'utf-8');
   } catch (err) {
-    console.error('[Database] Failed to write profiles to disk:', err);
+    console.warn('[Database] Failed to write profiles to disk:', err);
   }
 }
 
 // Flush leaderboard to persistent file
 function persistLeaderboardToDisk() {
+  if (!canWriteDisk) return;
   try {
     fs.writeFileSync(LEADERBOARD_FILE, JSON.stringify(leaderboardCache, null, 2), 'utf-8');
   } catch (err) {
-    console.error('[Database] Failed to write leaderboard to disk:', err);
+    console.warn('[Database] Failed to write leaderboard to disk:', err);
   }
 }
 
 export function getDatabaseStatus() {
   const sb = initSupabase();
   const { keyType } = getSupabaseKeyInfo();
+  const isVercel = Boolean(process.env.VERCEL);
   return {
-    provider: sb ? 'supabase' : 'local_persistent',
+    provider: sb ? 'supabase' : isVercel ? 'ephemeral_tmp' : 'local_persistent',
     isSupabaseConnected: !!sb,
+    isVercelEnvironment: isVercel,
     supabaseUrl: process.env.SUPABASE_URL ? 'Configured' : 'Not Set',
     keyType: sb ? keyType : 'none',
     keyTypeDescription: keyType === 'service_role'
-      ? 'Service Role Key (Secret Admin - Full Server Bypass for Node.js Backend)'
+      ? 'Service Role Key (Server Admin Bypass for Vercel Serverless)'
       : keyType === 'anon'
       ? 'Anon Key (Public - Uses RLS Policies)'
       : keyType === 'custom'
       ? 'Custom Key (SUPABASE_KEY)'
+      : isVercel
+      ? 'Not Set (Add SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY in Vercel Env Vars)'
       : 'None (Local persistent storage active)',
     cachedProfilesCount: playerProfilesCache.size,
     leaderboardEntriesCount: {
@@ -400,10 +453,9 @@ export async function getLeaderboard(): Promise<LeaderboardData> {
         .from('leaderboard_entries')
         .select('*')
         .order('score', { ascending: false })
-        .limit(40);
+        .limit(150);
 
       if (!error && data && data.length > 0) {
-        // Group by category
         const categorized: LeaderboardData = {
           thisWeek: [],
           allTime: [],
@@ -412,128 +464,95 @@ export async function getLeaderboard(): Promise<LeaderboardData> {
         };
 
         for (const row of data) {
+          if (isBotPlayer(row.name)) continue;
           const cat = (row.category as keyof LeaderboardData) || 'thisWeek';
           if (categorized[cat]) {
-            categorized[cat].push({
+            const cleanUpper = String(row.name || '').trim().toUpperCase();
+            // Deduplicate by player name within each board (keep highest score)
+            const existingIdx = categorized[cat].findIndex((e) => e.name.toUpperCase() === cleanUpper);
+            const candidate: LeaderboardEntry = {
               id: row.id,
-              name: row.name,
-              score: row.score,
-              kills: row.kills,
-              deaths: row.deaths || 0,
-              wins: row.wins || 0,
+              name: cleanUpper,
+              score: Number(row.score) || 0,
+              kills: Number(row.kills) || 0,
+              deaths: Number(row.deaths) || 0,
+              wins: Number(row.wins) || 0,
               kd: String(row.kd || '0.00'),
               heroId: (row.hero_id as HeroId) || 'assault',
-              rank: categorized[cat].length + 1,
-              badge: row.badge,
-              title: row.title,
-            });
+              rank: 1,
+              badge: row.badge || undefined,
+              title: row.title || undefined,
+            };
+            if (existingIdx === -1) {
+              categorized[cat].push(candidate);
+            } else if (candidate.score > categorized[cat][existingIdx].score) {
+              categorized[cat][existingIdx] = candidate;
+            }
           }
         }
 
-        // Merge with defaults if category has entries
-        if (categorized.thisWeek.length > 0) leaderboardCache.thisWeek = categorized.thisWeek;
-        if (categorized.allTime.length > 0) leaderboardCache.allTime = categorized.allTime;
-        if (categorized.lastWeek.length > 0) leaderboardCache.lastWeek = categorized.lastWeek;
-        if (categorized.daily.length > 0) leaderboardCache.daily = categorized.daily;
+        (['daily', 'thisWeek', 'lastWeek', 'allTime'] as const).forEach((cat) => {
+          if (categorized[cat].length > 0) {
+            categorized[cat].sort((a, b) => b.score - a.score || b.kills - a.kills);
+            categorized[cat].forEach((entry, i) => {
+              entry.rank = i + 1;
+            });
+            leaderboardCache[cat] = categorized[cat].slice(0, 50);
+          }
+        });
       }
 
-      // Query user's persistent MMO 'last_week_winners' table
+      // Query optional persistent 'last_week_winners' table
       try {
         const { data: lwData } = await sb
           .from('last_week_winners')
           .select('*')
           .order('rank', { ascending: true })
-          .limit(10);
+          .limit(20);
 
         if (Array.isArray(lwData) && lwData.length > 0) {
           const heroRotation: HeroId[] = ['sniper', 'assault', 'shotgun', 'marksman'];
-          leaderboardCache.lastWeek = lwData.map((row, idx) => ({
-            id: `lww-${row.id || row.user_id || idx}`,
-            name: (row.username || 'Commander').toUpperCase(),
-            heroId: heroRotation[idx % heroRotation.length],
-            kills: Math.round((row.points || row.weekly_points || 1200) / 60),
-            deaths: Math.max(1, Math.round((row.points || row.weekly_points || 1200) / 320)),
-            wins: Math.max(1, Math.round((row.points || row.weekly_points || 1200) / 180)),
-            score: row.points || row.weekly_points || 0,
-            rank: row.rank || (idx + 1),
-            kd: ((row.points || 1000) / 450).toFixed(2),
-            badge: row.rank === 1 ? 'TOURNAMENT CHAMPION' : row.rank <= 3 ? 'APEX PODIUM' : 'TOP 10 ACE',
-            title: `Level ${row.level || 1} Sector Ace`,
-            level: row.level,
-            weekKey: row.week_key,
-          }));
+          const filteredLw = lwData.filter((r) => !isBotPlayer(r.username || r.name));
+          if (filteredLw.length > 0) {
+            leaderboardCache.lastWeek = filteredLw.map((row, idx) => ({
+              id: `lww-${row.id || row.user_id || idx}`,
+              name: (row.username || row.name || 'Commander').toUpperCase(),
+              heroId: heroRotation[idx % heroRotation.length],
+              kills: Math.round((row.points || row.weekly_points || 1200) / 60),
+              deaths: Math.max(1, Math.round((row.points || row.weekly_points || 1200) / 320)),
+              wins: Math.max(1, Math.round((row.points || row.weekly_points || 1200) / 180)),
+              score: row.points || row.weekly_points || 0,
+              rank: row.rank || (idx + 1),
+              kd: ((row.points || 1000) / 450).toFixed(2),
+              badge: row.rank === 1 ? 'TOURNAMENT CHAMPION' : row.rank <= 3 ? 'APEX PODIUM' : 'TOP 10 ACE',
+              title: `Level ${row.level || 1} Sector Ace`,
+              level: row.level,
+              weekKey: row.week_key,
+            }));
+          }
         }
-      } catch (err) {
-        // Table not ready or empty
-      }
-
-      // Query user's persistent MMO 'weekly_leaderboard' table
-      try {
-        const { data: wlData } = await sb
-          .from('weekly_leaderboard')
-          .select('*')
-          .order('weekly_points', { ascending: false })
-          .limit(20);
-
-        if (Array.isArray(wlData) && wlData.length > 0) {
-          const heroRotation: HeroId[] = ['assault', 'sniper', 'shotgun', 'marksman'];
-          leaderboardCache.thisWeek = wlData.map((row, idx) => ({
-            id: `wl-${row.user_id || idx}`,
-            name: (row.username || 'Operative').toUpperCase(),
-            heroId: heroRotation[idx % heroRotation.length],
-            kills: Math.round((row.weekly_points || 800) / 50),
-            deaths: Math.max(1, Math.round((row.weekly_points || 800) / 260)),
-            wins: Math.max(1, Math.round((row.weekly_points || 800) / 150)),
-            score: row.weekly_points || 0,
-            rank: idx + 1,
-            kd: ((row.weekly_points || 500) / 300).toFixed(2),
-            badge: idx === 0 ? 'CURRENT #1' : idx < 3 ? 'TOP 3' : undefined,
-            title: `Level ${row.level || 1} Combatant`,
-            level: row.level,
-          }));
-        }
-      } catch (err) {
-        // Table not ready or empty
-      }
-
-      // Query user's persistent MMO 'alltime_leaderboard' table
-      try {
-        const { data: atData } = await sb
-          .from('alltime_leaderboard')
-          .select('*')
-          .order('all_time_points', { ascending: false })
-          .limit(20);
-
-        if (Array.isArray(atData) && atData.length > 0) {
-          const heroRotation: HeroId[] = ['assault', 'sniper', 'shotgun', 'marksman'];
-          leaderboardCache.allTime = atData.map((row, idx) => ({
-            id: `at-${row.user_id || idx}`,
-            name: (row.username || 'Apex Operative').toUpperCase(),
-            heroId: heroRotation[idx % heroRotation.length],
-            kills: Math.round((row.all_time_points || 5000) / 40),
-            deaths: Math.max(1, Math.round((row.all_time_points || 5000) / 300)),
-            wins: Math.max(1, Math.round((row.all_time_points || 5000) / 120)),
-            score: row.all_time_points || 0,
-            rank: idx + 1,
-            kd: ((row.all_time_points || 2000) / 400).toFixed(2),
-            badge: idx === 0 ? 'HALL OF FAME #1' : idx < 3 ? 'LEGENDARY' : undefined,
-            title: `Level ${row.level || 1} Grand Commander`,
-            level: row.level,
-          }));
-        }
-      } catch (err) {
-        // Table not ready or empty
+      } catch {
+        // Optional table not configured
       }
     } catch (err) {
       console.warn('[Database] Could not fetch leaderboards from Supabase:', err);
     }
   }
 
+  const cleanList = (list?: LeaderboardEntry[]) =>
+    (Array.isArray(list) ? list : []).filter((e) => !isBotPlayer(e.name));
+
+  leaderboardCache.daily = cleanList(leaderboardCache.daily);
+  leaderboardCache.thisWeek = cleanList(leaderboardCache.thisWeek);
+  leaderboardCache.lastWeek = cleanList(leaderboardCache.lastWeek);
+  leaderboardCache.allTime = cleanList(leaderboardCache.allTime);
+
   return leaderboardCache;
 }
 
 /**
- * Record a player's match performance onto the persistent tournament leaderboard
+ * Record and accumulate a solo player's run onto persistent leaderboards (daily, thisWeek, allTime).
+ * Uses deterministic IDs per player+category so Supabase upserts update existing standings cleanly.
  */
 export async function recordMatchScore(entry: {
   name: string;
@@ -542,78 +561,132 @@ export async function recordMatchScore(entry: {
   deaths: number;
   wins: number;
   heroId: HeroId;
+  isBot?: boolean;
 }): Promise<LeaderboardData> {
-  if (entry.score <= 0) return leaderboardCache;
+  if (isBotPlayer(entry.name, entry.isBot) || entry.score <= 0) {
+    return leaderboardCache;
+  }
 
-  const kd = (entry.kills / Math.max(1, entry.deaths)).toFixed(2);
-  const newEntry: LeaderboardEntry = {
-    id: `entry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    name: entry.name.toUpperCase(),
-    heroId: entry.heroId,
-    kills: entry.kills,
-    deaths: entry.deaths,
-    wins: entry.wins,
-    score: entry.score,
-    rank: 1,
-    kd,
-    badge: entry.score >= 2500 ? 'ACE WARRIOR' : entry.score >= 1200 ? 'VETERAN' : undefined,
-    title: entry.heroId === 'sniper' ? 'Ghost Sharpshooter' : entry.heroId === 'shotgun' ? 'Breach Operator' : entry.heroId === 'marksman' ? 'Deadeye Vanguard' : 'Assault Commando',
-  };
+  const cleanName = entry.name.trim().slice(0, 16).toUpperCase();
+  const matchScore = Math.max(0, Math.min(100000, Math.round(entry.score)));
+  const matchKills = Math.max(0, Math.min(500, Math.round(entry.kills || 0)));
+  const matchDeaths = Math.max(0, Math.min(500, Math.round(entry.deaths || 0)));
+  const matchWins = Math.max(0, Math.min(1, Math.round(entry.wins || 0)));
 
-  // Update 'thisWeek' and 'daily'
-  const updateList = (list: LeaderboardEntry[]) => {
-    // Check if player already on board
-    const existingIdx = list.findIndex((e) => e.name.toUpperCase() === entry.name.toUpperCase());
-    if (existingIdx !== -1) {
-      if (entry.score > list[existingIdx].score) {
-        list[existingIdx] = {
-          ...list[existingIdx],
-          score: entry.score,
-          kills: Math.max(list[existingIdx].kills, entry.kills),
-          kd: parseFloat(kd) > parseFloat(list[existingIdx].kd) ? kd : list[existingIdx].kd,
-          heroId: entry.heroId,
-        };
-      }
-    } else {
-      list.push(newEntry);
-    }
+  const heroTitle =
+    entry.heroId === 'sniper'
+      ? 'Ghost Sharpshooter'
+      : entry.heroId === 'shotgun'
+      ? 'Breach Operator'
+      : entry.heroId === 'marksman'
+      ? 'Deadeye Vanguard'
+      : 'Assault Commando';
 
-    list.sort((a, b) => b.score - a.score);
-    // Reassign ranks 1..10
-    list.forEach((item, idx) => {
-      item.rank = idx + 1;
-    });
-    return list.slice(0, 15);
-  };
-
-  leaderboardCache.daily = updateList(leaderboardCache.daily || []);
-  leaderboardCache.thisWeek = updateList(leaderboardCache.thisWeek || []);
-  persistLeaderboardToDisk();
-
-  // Async push to Supabase if configured
   const sb = initSupabase();
+
+  // If Supabase is connected, pull latest persisted rows for this player first so cold starts merge cleanly
+  const remoteExisting: Partial<Record<'daily' | 'thisWeek' | 'allTime', LeaderboardEntry>> = {};
   if (sb) {
     try {
-      await sb.from('leaderboard_entries').upsert({
-        id: newEntry.id,
-        name: newEntry.name,
-        score: newEntry.score,
-        kills: newEntry.kills,
-        deaths: newEntry.deaths,
-        wins: newEntry.wins,
-        kd: newEntry.kd,
-        hero_id: newEntry.heroId,
-        category: 'thisWeek',
-        badge: newEntry.badge,
-        title: newEntry.title,
-        created_at: new Date().toISOString(),
-      });
+      const idsToFetch = [`daily:${cleanName}`, `thisWeek:${cleanName}`, `allTime:${cleanName}`];
+      const { data } = await sb
+        .from('leaderboard_entries')
+        .select('*')
+        .in('id', idsToFetch);
+      if (Array.isArray(data)) {
+        for (const row of data) {
+          const cat = row.category as 'daily' | 'thisWeek' | 'allTime';
+          if (cat === 'daily' || cat === 'thisWeek' || cat === 'allTime') {
+            remoteExisting[cat] = {
+              id: row.id,
+              name: cleanName,
+              score: Number(row.score) || 0,
+              kills: Number(row.kills) || 0,
+              deaths: Number(row.deaths) || 0,
+              wins: Number(row.wins) || 0,
+              kd: String(row.kd || '0.00'),
+              heroId: (row.hero_id as HeroId) || entry.heroId,
+              rank: 1,
+              badge: row.badge || undefined,
+              title: row.title || heroTitle,
+            };
+          }
+        }
+      }
     } catch (err) {
-      console.warn('[Database] Could not write score to Supabase:', err);
+      console.warn('[Database] Could not read prior Supabase leaderboard row:', err);
     }
   }
 
-  return leaderboardCache;
+  const upsertRows: any[] = [];
+  const categories: Array<'daily' | 'thisWeek' | 'allTime'> = ['daily', 'thisWeek', 'allTime'];
+
+  for (const cat of categories) {
+    const list = (leaderboardCache[cat] || []).filter((e) => !isBotPlayer(e.name));
+    const idx = list.findIndex((e) => e.name.toUpperCase() === cleanName);
+    const base = remoteExisting[cat] || (idx !== -1 ? list[idx] : undefined);
+
+    const totalScore = (base?.score || 0) + matchScore;
+    const totalKills = (base?.kills || 0) + matchKills;
+    const totalDeaths = (base?.deaths || 0) + matchDeaths;
+    const totalWins = (base?.wins || 0) + matchWins;
+    const kd = (totalKills / Math.max(1, totalDeaths)).toFixed(2);
+    const badge = totalScore >= 2500 ? 'ACE WARRIOR' : totalScore >= 1000 ? 'VETERAN' : undefined;
+
+    const updatedEntry: LeaderboardEntry = {
+      id: `${cat}:${cleanName}`,
+      name: cleanName,
+      heroId: entry.heroId,
+      kills: totalKills,
+      deaths: totalDeaths,
+      wins: totalWins,
+      score: totalScore,
+      rank: 1,
+      kd,
+      badge,
+      title: heroTitle,
+      lastActive: new Date().toISOString(),
+    };
+
+    if (idx !== -1) {
+      list[idx] = updatedEntry;
+    } else {
+      list.push(updatedEntry);
+    }
+
+    list.sort((a, b) => b.score - a.score || b.kills - a.kills);
+    list.forEach((item, rankIdx) => {
+      item.rank = rankIdx + 1;
+    });
+    leaderboardCache[cat] = list.slice(0, 50);
+
+    upsertRows.push({
+      id: updatedEntry.id,
+      name: updatedEntry.name,
+      score: updatedEntry.score,
+      kills: updatedEntry.kills,
+      deaths: updatedEntry.deaths,
+      wins: updatedEntry.wins,
+      kd: updatedEntry.kd,
+      hero_id: updatedEntry.heroId,
+      category: cat,
+      badge: updatedEntry.badge || null,
+      title: updatedEntry.title || heroTitle,
+      created_at: new Date().toISOString(),
+    });
+  }
+
+  persistLeaderboardToDisk();
+
+  if (sb && upsertRows.length > 0) {
+    try {
+      await sb.from('leaderboard_entries').upsert(upsertRows, { onConflict: 'id' });
+    } catch (err) {
+      console.warn('[Database] Could not upsert scores to Supabase:', err);
+    }
+  }
+
+  return getLeaderboard();
 }
 
 export const SUPABASE_SQL_SCHEMA = `
@@ -630,6 +703,8 @@ create table if not exists player_profiles (
   high_score integer default 0,
   unlocked_items text[] default '{"frag_grenade"}',
   equipped_hero text default 'assault',
+  teleport_charges integer default 5,
+  passcode_hash text,
   updated_at timestamp with time zone default timezone('utc'::text, now())
 );
 
@@ -1034,20 +1109,9 @@ export async function getMmoBounties(sectorId?: number): Promise<MmoBounty[]> {
 
 /**
  * Helper to identify bots: Bots must NEVER appear on any leaderboard!
+ * Re-exported from authoritative bot utility.
  */
-export function isBotPlayer(name: string, isBotFlag?: boolean): boolean {
-  if (isBotFlag) return true;
-  if (!name) return true;
-  const clean = name.trim().toLowerCase();
-  if (clean.startsWith('bot-') || clean.startsWith('bot_') || clean.startsWith('[bot]') || clean.startsWith('bot ')) {
-    return true;
-  }
-  const standardBots = [
-    'viper', 'spectre', 'phantom', 'reaper', 'nexus', 'ares', 'cortex',
-    'sentinel', 'zero', 'titan', 'valkyrie', 'bastion', 'mirage', 'blitz', 'warden'
-  ];
-  return standardBots.includes(clean);
-}
+export { isBotPlayer };
 
 /**
  * Checks if an operative entering Sector 8 has an active open bounty on them.
@@ -1295,29 +1359,10 @@ create index if not exists idx_s8_lww_rank on sector8_last_week_winners (rank as
 
 // Initial human-only fallback cache for Sector 8 (Bots are strictly excluded!)
 const sector8DefaultCache: LeaderboardData = {
-  daily: [
-    { id: 's8d-1', name: 'GHOST_REAPER', heroId: 'assault', kills: 42, deaths: 8, wins: 6, score: 2840, rank: 1, kd: '5.25', badge: 'OUTPOST DEFENDER #1', title: 'Level 28 Sector 8 Ace' },
-    { id: 's8d-2', name: 'VANGUARD_8', heroId: 'sniper', kills: 38, deaths: 9, wins: 5, score: 2490, rank: 2, kd: '4.22', badge: 'APEX SNIPER', title: 'Level 25 Sharpshooter Lead' },
-    { id: 's8d-3', name: 'IRON_CITADEL', heroId: 'shotgun', kills: 31, deaths: 11, wins: 4, score: 2150, rank: 3, kd: '2.81', badge: 'BREACH COMMANDER', title: 'Level 22 Heavy Breacher' },
-    { id: 's8d-4', name: 'CYBER_VALKYRIE', heroId: 'marksman', kills: 27, deaths: 10, wins: 3, score: 1880, rank: 4, kd: '2.70', badge: 'RECON ELITE', title: 'Level 20 Deadeye Vanguard' },
-    { id: 's8d-5', name: 'OMEGA_RAVEN', heroId: 'assault', kills: 24, deaths: 12, wins: 3, score: 1650, rank: 5, kd: '2.00', title: 'Level 18 Commando' },
-  ],
-  thisWeek: [
-    { id: 's8w-1', name: 'GHOST_REAPER', heroId: 'assault', kills: 185, deaths: 36, wins: 28, score: 12450, rank: 1, kd: '5.14', badge: 'TOURNAMENT APEX', title: 'Level 28 Grand Commander' },
-    { id: 's8w-2', name: 'VANGUARD_8', heroId: 'sniper', kills: 162, deaths: 41, wins: 24, score: 10920, rank: 2, kd: '3.95', badge: 'OUTPOST TITAN', title: 'Level 25 Sharpshooter Lead' },
-    { id: 's8w-3', name: 'IRON_CITADEL', heroId: 'shotgun', kills: 139, deaths: 48, wins: 19, score: 9450, rank: 3, kd: '2.89', badge: 'CITADEL DEFENDER', title: 'Level 22 Heavy Lead' },
-    { id: 's8w-4', name: 'CYBER_VALKYRIE', heroId: 'marksman', kills: 118, deaths: 45, wins: 17, score: 8120, rank: 4, kd: '2.62', title: 'Level 20 Recon Commander' },
-  ],
-  lastWeek: [
-    { id: 's8lw-1', name: 'GHOST_REAPER', heroId: 'assault', kills: 240, deaths: 45, wins: 35, score: 15800, rank: 1, kd: '5.33', badge: 'SECTOR 8 CHAMPION', title: 'Tournament Gold Victor', weekKey: '2025-W10' },
-    { id: 's8lw-2', name: 'VANGUARD_8', heroId: 'sniper', kills: 198, deaths: 52, wins: 30, score: 13400, rank: 2, kd: '3.80', badge: 'SILVER PODIUM', title: 'Tournament Silver Victor', weekKey: '2025-W10' },
-    { id: 's8lw-3', name: 'IRON_CITADEL', heroId: 'shotgun', kills: 170, deaths: 60, wins: 24, score: 11200, rank: 3, kd: '2.83', badge: 'BRONZE PODIUM', title: 'Tournament Bronze Victor', weekKey: '2025-W10' },
-  ],
-  allTime: [
-    { id: 's8at-1', name: 'GHOST_REAPER', heroId: 'assault', kills: 840, deaths: 160, wins: 140, score: 58900, rank: 1, kd: '5.25', badge: 'SECTOR 8 LEGEND #1', title: 'Level 35 Grand General' },
-    { id: 's8at-2', name: 'VANGUARD_8', heroId: 'sniper', kills: 710, deaths: 180, wins: 115, score: 49800, rank: 2, kd: '3.94', badge: 'LEGENDARY SNIPER', title: 'Level 32 Sharpshooter Apex' },
-    { id: 's8at-3', name: 'IRON_CITADEL', heroId: 'shotgun', kills: 630, deaths: 210, wins: 98, score: 43200, rank: 3, kd: '3.00', badge: 'CITADEL TITAN', title: 'Level 30 Fortress Commander' },
-  ],
+  daily: [],
+  thisWeek: [],
+  lastWeek: [],
+  allTime: [],
 };
 
 /**
@@ -1574,6 +1619,139 @@ export async function recordSector8MatchScore(entry: {
       console.warn('[Database] Could not write score to Sector 8 Supabase tables:', err);
     }
   }
+}
+
+/**
+ * Direct Operative Authentication & Supabase Linker.
+ * Guarantees serious persistence, identity integrity, and full transparency.
+ */
+export async function authenticatePlayer(
+  callsign: string,
+  passcode?: string
+): Promise<{ success: boolean; profile?: ReturnType<typeof sanitizeProfileForClient>; error?: string; isNew?: boolean; token?: string }> {
+  if (!callsign || !callsign.trim()) {
+    return { success: false, error: 'Operative callsign cannot be empty.' };
+  }
+
+  const clean = callsign.trim().slice(0, 16);
+  const key = clean.toLowerCase();
+  const sb = initSupabase();
+  let profile = playerProfilesCache.get(key);
+
+  if (sb) {
+    try {
+      const { data, error } = await sb
+        .from('player_profiles')
+        .select('*')
+        .ilike('callsign', clean)
+        .maybeSingle();
+
+      if (!error && data) {
+        profile = {
+          callsign: data.callsign,
+          tokens: data.tokens ?? 500,
+          kills: data.kills ?? 0,
+          deaths: data.deaths ?? 0,
+          wins: data.wins ?? 0,
+          matches: data.matches ?? 0,
+          highScore: data.high_score ?? 0,
+          unlockedItems: data.unlocked_items || ['frag_grenade'],
+          equippedHero: data.equipped_hero || 'assault',
+          teleportCharges: data.teleport_charges ?? 5,
+          passcodeHash: data.passcode_hash,
+          updatedAt: new Date(data.updated_at || Date.now()).getTime(),
+        };
+        playerProfilesCache.set(key, profile);
+      }
+    } catch (err) {
+      console.warn('[Database] Could not fetch profile during auth:', err);
+    }
+  }
+
+  if (profile && profile.passcodeHash) {
+    if (!passcode || !passcode.trim()) {
+      return { success: false, error: 'This callsign is secured with an operative PIN. Please enter your PIN.' };
+    }
+    if (!verifyPasscode(passcode.trim(), profile.passcodeHash)) {
+      return { success: false, error: 'Incorrect operative access PIN for this callsign.' };
+    }
+    // Transparently upgrade any legacy unhashed PIN to salted scrypt
+    if (!profile.passcodeHash.startsWith('scrypt:')) {
+      profile.passcodeHash = hashPasscode(passcode.trim());
+    }
+  }
+
+  let isNew = false;
+  if (!profile) {
+    isNew = true;
+    profile = {
+      callsign: clean,
+      tokens: 500,
+      kills: 0,
+      deaths: 0,
+      wins: 0,
+      matches: 0,
+      highScore: 0,
+      unlockedItems: ['frag_grenade'],
+      equippedHero: 'assault',
+      teleportCharges: 5,
+      passcodeHash: passcode && passcode.trim() ? hashPasscode(passcode.trim()) : undefined,
+      updatedAt: Date.now(),
+    };
+  } else if (passcode && passcode.trim() && !profile.passcodeHash) {
+    profile.passcodeHash = hashPasscode(passcode.trim());
+  }
+
+  playerProfilesCache.set(key, profile);
+  persistProfilesToDisk();
+
+  if (sb) {
+    try {
+      await sb.from('player_profiles').upsert(
+        {
+          callsign: key,
+          tokens: profile.tokens,
+          kills: profile.kills,
+          deaths: profile.deaths,
+          wins: profile.wins,
+          matches: profile.matches,
+          high_score: profile.highScore,
+          unlocked_items: profile.unlockedItems,
+          equipped_hero: profile.equippedHero,
+          teleport_charges: profile.teleportCharges ?? 5,
+          passcode_hash: profile.passcodeHash,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'callsign' }
+      );
+    } catch (err) {
+      console.warn('[Database] Could not sync authenticated profile to Supabase:', err);
+    }
+  }
+
+  const token = `auth_${crypto.randomBytes(24).toString('hex')}`;
+  return { success: true, profile: sanitizeProfileForClient(profile), isNew, token };
+}
+
+/**
+ * Inspects live Supabase configuration and connectivity status.
+ */
+export function getSupabaseConfigStatus(): {
+  connected: boolean;
+  hasUrl: boolean;
+  hasKey: boolean;
+  urlPreview?: string;
+  provider: string;
+} {
+  const url = process.env.SUPABASE_URL;
+  const { key } = getSupabaseKeyInfo();
+  return {
+    connected: Boolean(url && key),
+    hasUrl: Boolean(url),
+    hasKey: Boolean(key),
+    urlPreview: url ? `${url.slice(0, 16)}...` : undefined,
+    provider: url && key ? 'Supabase PostgreSQL Cloud' : process.env.VERCEL ? 'Vercel /tmp Ephemeral Cache (Add Supabase Env Vars)' : 'Local Persistent Store (Fallback Active)',
+  };
 }
 
 

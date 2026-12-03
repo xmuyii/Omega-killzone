@@ -39,6 +39,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import { requestLandscapeMode } from '../utils/orientation';
+import { TacticalSATModal } from './TacticalSATModal';
 
 interface TacticalHUDProps {
   player: PlayerState | undefined;
@@ -81,6 +82,11 @@ interface TacticalHUDProps {
     rewardGold: number;
     sectorNumber?: number;
   } | null;
+  coinsEarnedMatch?: number;
+  matchTimeRemaining?: number;
+  onFinishAndSync?: () => void;
+  onOpenLeaderboard?: () => void;
+  onOpenAuthModal?: () => void;
   onOpenScoreboard?: () => void;
   onNextSpectate?: () => void;
   onPrevSpectate?: () => void;
@@ -114,7 +120,7 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
   playerCoins = 0,
   safeZone,
   connectedPlayerCount,
-  maxServerCapacity = 10,
+  maxServerCapacity = 6,
   spectatorCount = 0,
   isSpectator = false,
   spectatedPlayer,
@@ -122,6 +128,11 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
   teleportAlert,
   bountyAlert,
   bountyClaimed,
+  coinsEarnedMatch = 0,
+  matchTimeRemaining,
+  onFinishAndSync,
+  onOpenLeaderboard,
+  onOpenAuthModal,
   onOpenScoreboard,
   onNextSpectate,
   onPrevSpectate,
@@ -143,6 +154,41 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
   const [showSectorDetails, setShowSectorDetails] = useState<boolean>(false);
   const [mmoLiveState, setMmoLiveState] = useState<MmoSectorLiveState | null>(null);
   const [isLoadingMmo, setIsLoadingMmo] = useState<boolean>(false);
+  const [isSatOpen, setIsSatOpen] = useState<boolean>(false);
+  const [streamlinedHud, setStreamlinedHud] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('be_streamlined_hud') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const handleToggleStreamlinedHud = () => {
+    setStreamlinedHud((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('be_streamlined_hud', String(next));
+      } catch {}
+      return next;
+    });
+  };
+
+  // Keyboard shortcut listener: ESC or P toggles Tactical SAT (Situational Awareness Terminal)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+      if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+        setIsSatOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
 
   const activeBountyPlayer = React.useMemo(() => {
     return (Object.values(allPlayers) as PlayerState[]).find(
@@ -402,22 +448,22 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             </div>
           )}
 
-          {/* Training vs PvP Indicator */}
+          {/* Solo Arena vs Training Indicator */}
           {gameMode === 'training' ? (
             <div
               className="px-2.5 py-1.5 rounded border border-emerald-500/60 bg-emerald-950/70 text-emerald-300 text-[10px] font-mono font-bold flex items-center gap-1.5 backdrop-blur-md shadow-lg"
               title="Training Simulation: Practice bots deployed for combat drills"
             >
               <Bot className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
-              <span>TRAINING: BOTS ACTIVE</span>
+              <span>TRAINING DRILL</span>
             </div>
           ) : (
             <div
               className="px-2.5 py-1.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 text-[10px] font-mono font-bold flex items-center gap-1.5 backdrop-blur-md shadow-lg"
-              title="Live Multiplayer Match (Bots restricted to Training Mode)"
+              title="Solo Arena vs AI Squads — Score syncs to leaderboard at match end"
             >
-              <Swords className="w-3.5 h-3.5 text-sky-400" />
-              <span>LIVE PVP MATCH</span>
+              <Swords className="w-3.5 h-3.5 text-amber-400" />
+              <span>SOLO ARENA • AI BOTS</span>
             </div>
           )}
 
@@ -582,71 +628,86 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
 
         {/* Right Side: Online Players / Roster, Shop, Latency, Audio Toggle */}
         <div className="flex items-center gap-2 sm:gap-3 pointer-events-auto">
-          {/* Online Players / Roster [TAB] */}
+          {/* Arena Roster [TAB] */}
           <button
             onClick={onOpenScoreboard}
             className="bg-slate-900/80 hover:bg-slate-800 border border-sky-500/40 hover:border-sky-400 px-3 py-1.5 rounded-lg flex items-center gap-2 backdrop-blur-md text-slate-200 transition-all cursor-pointer shadow-lg group"
-            title="View Online Players & Scoreboard [TAB]"
+            title="View Arena Roster & Scoreboard [TAB]"
           >
             <Users className="w-4 h-4 text-sky-400 group-hover:scale-110 transition-transform" />
             <div className="flex items-center gap-1 font-mono text-xs font-bold">
               <span className="text-sky-300">
-                {connectedPlayerCount ?? (Object.values(allPlayers) as PlayerState[]).filter(p => !p.isBot).length}
+                {activePlayersList.filter((p) => p.isAlive).length}
               </span>
-              <span className="text-slate-500">/{maxServerCapacity}</span>
+              <span className="text-slate-500">/{activePlayersList.length || maxServerCapacity}</span>
             </div>
             <span className="text-[9px] font-mono text-slate-400 uppercase hidden sm:inline px-1 py-0.5 bg-slate-950 border border-slate-800 rounded">
               TAB
             </span>
           </button>
 
-          {/* WebSocket Room Active Badge */}
-          <div className="bg-slate-900/80 border border-slate-700 px-3 py-1.5 rounded text-right backdrop-blur-md shadow-lg hidden md:block">
-            <div className="text-[9px] uppercase tracking-widest text-emerald-400 font-bold flex items-center justify-end gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span>Server: {roomId}</span>
-              <button
-                onClick={handleCopyLink}
-                title="Copy sector invite link"
-                className="hover:text-sky-300 text-slate-500 p-0.5 transition-colors cursor-pointer ml-1"
-              >
-                {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
-              </button>
-            </div>
-            {spectatorCount > 0 && (
-              <div className="text-[9px] font-mono text-sky-400 flex items-center justify-end gap-1">
-                <Eye className="w-2.5 h-2.5" />
-                <span>{spectatorCount} Spectating</span>
+          {/* Match Timer & Finish/Sync Run Button */}
+          {typeof matchTimeRemaining === 'number' && (
+            <div className="bg-slate-900/85 border border-slate-700 px-3 py-1.5 rounded-lg flex items-center gap-2.5 backdrop-blur-md shadow-lg">
+              <div className="text-right">
+                <div className="text-[8px] uppercase tracking-widest text-slate-400 font-bold">
+                  Run Timer
+                </div>
+                <div className="text-sm font-mono font-black text-amber-400 tabular-nums">
+                  {Math.floor(matchTimeRemaining / 60)}:{String(matchTimeRemaining % 60).padStart(2, '0')}
+                </div>
               </div>
-            )}
-          </div>
+              {onFinishAndSync && (
+                <button
+                  onClick={onFinishAndSync}
+                  className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500 hover:text-black text-emerald-300 border border-emerald-500/50 text-[10px] font-mono font-bold uppercase transition-colors cursor-pointer"
+                  title="End run now and sync your score to the global leaderboard"
+                >
+                  Sync Run
+                </button>
+              )}
+            </div>
+          )}
 
-          {/* Armory Shop & Coins */}
+          {/* Tactical SAT (Situational Awareness Terminal) & Quick Pause Button */}
           <button
-            onClick={onOpenShop}
-            className="bg-slate-900/80 hover:bg-slate-800 border border-amber-500/40 px-3 py-1.5 rounded-lg flex items-center gap-2 backdrop-blur-md text-slate-200 transition-all cursor-pointer shadow-lg hover:border-amber-400 group"
-            title="Open Armory Shop & Loadouts"
+            onClick={() => setIsSatOpen(true)}
+            className="bg-sky-950/80 hover:bg-sky-900 border border-sky-500/60 hover:border-sky-400 px-2.5 sm:px-3 py-1.5 rounded-lg flex items-center gap-1.5 backdrop-blur-md text-sky-200 transition-all cursor-pointer shadow-[0_0_15px_rgba(56,189,248,0.25)] group"
+            title="Open Tactical SAT // Situational Awareness Terminal & Pause [ESC / P]"
           >
-            <Coins className="w-4 h-4 text-amber-400 group-hover:scale-110 transition-transform" />
-            <span className="font-mono font-bold text-amber-300 text-xs sm:text-sm">
-              {playerCoins.toLocaleString()}
-            </span>
-            <span className="text-[9px] font-mono text-slate-400 uppercase hidden sm:inline">SHOP</span>
+            <Radio className="w-3.5 h-3.5 text-sky-400 group-hover:animate-pulse" />
+            <span className="font-mono font-black text-white text-xs tracking-wider">SAT</span>
+            {!streamlinedHud && (
+              <span className="font-mono text-amber-300 text-xs font-bold border-l border-sky-500/40 pl-1.5 flex items-center gap-1">
+                <Coins className="w-3 h-3 text-amber-400" />
+                {playerCoins.toLocaleString()}
+              </span>
+            )}
           </button>
 
-          {/* Latency / Ping */}
-          <div className="bg-slate-900/80 border border-slate-700 px-2.5 sm:px-3 py-1.5 rounded flex flex-col items-end backdrop-blur-md shadow-lg">
-            <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">
-              Ping
-            </div>
-            <div
-              className={`text-sm sm:text-base font-mono font-bold ${
-                ping < 60 ? 'text-emerald-400' : ping < 150 ? 'text-amber-400' : 'text-rose-400'
-              }`}
+          {/* Quick Armory Shop Shortcut (Hidden in Streamlined HUD to maximize aiming inputs) */}
+          {!streamlinedHud && onOpenShop && (
+            <button
+              onClick={onOpenShop}
+              className="bg-slate-900/80 hover:bg-slate-800 border border-amber-500/40 px-2 sm:px-2.5 py-1.5 rounded-lg flex items-center gap-1 backdrop-blur-md text-slate-200 transition-all cursor-pointer shadow-lg hover:border-amber-400 group hidden sm:flex"
+              title="Open Armory Shop & Loadouts"
             >
-              {ping}ms
-            </div>
-          </div>
+              <ShoppingBag className="w-3.5 h-3.5 text-amber-400 group-hover:scale-110 transition-transform" />
+              <span className="text-[10px] font-mono text-amber-300 uppercase">SHOP</span>
+            </button>
+          )}
+
+          {/* Leaderboard Shortcut */}
+          {onOpenLeaderboard && (
+            <button
+              onClick={onOpenLeaderboard}
+              className="hidden md:flex bg-slate-900/80 hover:bg-slate-800 border border-slate-700 hover:border-amber-400 px-2.5 py-1.5 rounded-lg items-center gap-1.5 backdrop-blur-md text-amber-300 font-mono text-[10px] font-bold uppercase cursor-pointer shadow-lg transition-colors"
+              title="View Async Global Leaderboard"
+            >
+              <Trophy className="w-3.5 h-3.5 text-amber-400" />
+              <span>RANKS</span>
+            </button>
+          )}
 
           {/* Fullscreen / Landscape Lock Button */}
           <button
@@ -839,7 +900,7 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
           </div>
         )}
         <div className="bg-black/60 border-l-2 border-slate-700 px-3 py-1 text-[11px] font-mono italic text-slate-400 backdrop-blur-sm">
-          Squad operatives online: {humanCount}
+          Solo Run • {activePlayersList.filter((p) => p.isAlive).length} combatants active
         </div>
       </aside>
 
@@ -909,8 +970,30 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             </div>
           </div>
 
-          {/* Action Buttons: Reload (R), Turret (T), and Ability (Space / E) */}
+          {/* Action Buttons: Grenade (G), Turret (T), Reload (R), and Ability (Space) */}
           <div className="flex gap-2 items-end">
+            {/* Throw Frag Grenade Button (G) */}
+            {onThrowGrenade && (
+              <button
+                onClick={onThrowGrenade}
+                disabled={(player?.grenadeInventory ?? 0) <= 0 || !player?.isAlive}
+                className={`w-12 h-12 sm:w-14 sm:h-14 rounded flex flex-col items-center justify-center relative transition-all cursor-pointer overflow-hidden active:scale-95 border ${
+                  (player?.grenadeInventory ?? 0) > 0 && player?.isAlive
+                    ? 'bg-amber-950/80 border-amber-500/80 hover:bg-amber-900 text-amber-300 shadow-[0_0_15px_rgba(245,158,11,0.25)]'
+                    : 'bg-slate-900/60 border-slate-800 text-slate-500 opacity-50 cursor-not-allowed'
+                }`}
+                title="Throw Frag Grenade (Key: G)"
+              >
+                <div className="absolute top-1 left-1.5 text-[8px] font-mono text-amber-400 font-bold">
+                  G
+                </div>
+                <Bomb className="w-5 h-5 text-amber-400" />
+                <span className="text-[9px] font-mono font-bold text-amber-300 leading-none mt-0.5">
+                  {player?.grenadeInventory ?? 0}
+                </span>
+              </button>
+            )}
+
             {/* Deploy Sentry Turret Button (T) */}
             <button
               onClick={onDeployTurret}
@@ -1068,6 +1151,46 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
           </div>
         </div>
       )}
+
+      {/* Tactical SAT (Situational Awareness Terminal) & Quick Pause Modal */}
+      <TacticalSATModal
+        isOpen={isSatOpen}
+        onClose={() => setIsSatOpen(false)}
+        playerCoins={playerCoins}
+        coinsEarnedMatch={coinsEarnedMatch}
+        callsign={player?.name || 'OPERATIVE'}
+        hero={hero}
+        playerHp={player?.hp}
+        playerArmor={player?.armor}
+        turretInventory={turretInventory}
+        teleportCharges={player?.teleportCharges ?? 5}
+        sectorNumber={sectorMmoInfo?.sectorNumber || 8}
+        connectedPlayerCount={connectedPlayerCount}
+        maxCapacity={maxServerCapacity}
+        ping={ping}
+        isMuted={isMuted}
+        onToggleMute={onToggleMute}
+        onOpenShop={() => {
+          setIsSatOpen(false);
+          onOpenShop?.();
+        }}
+        onOpenLeaderboard={() => {
+          setIsSatOpen(false);
+          onOpenLeaderboard?.();
+        }}
+        onOpenScoreboard={() => {
+          setIsSatOpen(false);
+          onOpenScoreboard?.();
+        }}
+        onOpenAuthModal={() => {
+          setIsSatOpen(false);
+          onOpenAuthModal?.();
+        }}
+        onReturnToMenu={onReturnToMenu}
+        onFinishAndSync={onFinishAndSync}
+        streamlinedHud={streamlinedHud}
+        onToggleStreamlinedHud={handleToggleStreamlinedHud}
+      />
     </div>
   );
 };

@@ -1,10 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { LeaderboardData, LeaderboardTab, LeaderboardEntry } from '../types/game';
-import { Trophy, X, Flame, Clock, Award, Play, Database, Copy, Check, ShieldAlert } from 'lucide-react';
+import { Trophy, X, Flame, Clock, Award, Play, Database, Copy, Check, ShieldAlert, UserCheck } from 'lucide-react';
 import { CharacterAvatar } from './CharacterAvatar';
+import { isBotPlayer } from '../game/botUtils';
+import { INITIAL_LEADERBOARD_DATA } from '../game/leaderboardData';
 
 interface LeaderboardModalProps {
-  data: LeaderboardData;
+  data?: LeaderboardData;
+  leaderboardData?: LeaderboardData;
+  isOpen?: boolean;
   initialTab?: LeaderboardTab;
   onClose: () => void;
   isPreRoundBrief?: boolean;
@@ -13,6 +17,8 @@ interface LeaderboardModalProps {
 
 export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   data,
+  leaderboardData,
+  isOpen = true,
   initialTab = 'daily',
   onClose,
   isPreRoundBrief = false,
@@ -28,6 +34,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
 
   // Fetch Sector 8 Leaderboard from dedicated API
   useEffect(() => {
+    if (!isOpen) return;
     setIsLoadingS8(true);
     fetch('/api/sector8/leaderboard')
       .then((res) => res.json())
@@ -44,7 +51,11 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
       .then((res) => res.text())
       .then((text) => setSqlMigrationText(text))
       .catch(() => {});
-  }, []);
+  }, [isOpen]);
+
+  if (!isOpen) {
+    return null;
+  }
 
   const tabs: { id: LeaderboardTab; label: string; icon: React.ReactNode; desc: string }[] = [
     { id: 'daily', label: 'DAILY', icon: <Clock className="w-3.5 h-3.5" />, desc: '24-hour tactical combat cycle' },
@@ -53,8 +64,9 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     { id: 'allTime', label: 'ALL-TIME', icon: <Trophy className="w-3.5 h-3.5" />, desc: 'Historical Killzone Legends' },
   ];
 
-  const currentDataSource = selectedGroup === 'sector8' ? (sector8Data || data) : data;
-  const currentList: LeaderboardEntry[] = currentDataSource[activeTab] || [];
+  const effectiveData = leaderboardData || data || INITIAL_LEADERBOARD_DATA;
+  const currentDataSource = selectedGroup === 'sector8' ? (sector8Data || effectiveData) : effectiveData;
+  const currentList: LeaderboardEntry[] = ((currentDataSource && currentDataSource[activeTab]) || []).filter((e) => !isBotPlayer(e.name));
 
   const handleCopySql = () => {
     if (sqlMigrationText) {
@@ -167,8 +179,16 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
               SYNCHRONIZING SECTOR 8 TOURNAMENT INTEL...
             </div>
           ) : currentList.length === 0 ? (
-            <div className="py-12 text-center font-mono text-sm text-slate-500">
-              No tournament records found for this period. Deploy into Sector 8 to claim the top rank!
+            <div className="py-14 text-center font-mono flex flex-col items-center justify-center gap-3">
+              <div className="w-12 h-12 rounded-full bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                <UserCheck className="w-6 h-6" />
+              </div>
+              <div className="text-sm font-bold uppercase tracking-wider text-slate-300">
+                Awaiting Verified Human Operatives
+              </div>
+              <p className="text-xs text-slate-500 max-w-md">
+                Bots are strictly excluded from all tournament boards. Deploy into {selectedGroup === 'sector8' ? 'Sector 8' : 'the arena'} to establish Rank #1!
+              </p>
             </div>
           ) : (
             <div className="overflow-x-auto">

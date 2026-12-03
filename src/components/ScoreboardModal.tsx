@@ -26,7 +26,7 @@ interface ScoreboardModalProps {
   maxCapacity?: number;
   spectatorCount?: number;
   isSpectator?: boolean;
-  onSelectSpectatePlayer?: (playerId: string) => void;
+  onSpectatePlayer?: (playerId: string) => void;
   spectatedPlayerId?: string | null;
 }
 
@@ -38,10 +38,10 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
   gameMode,
   teamScores,
   roomId,
-  maxCapacity = 10,
+  maxCapacity = 6,
   spectatorCount = 0,
   isSpectator = false,
-  onSelectSpectatePlayer,
+  onSpectatePlayer,
   spectatedPlayerId,
 }) => {
   if (!isOpen) return null;
@@ -162,9 +162,9 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
         {/* Spectate Action if spectator or dead */}
         {(isSpectator || !isLocal) && (
           <td className="py-2.5 px-3 text-right">
-            {p.isAlive && onSelectSpectatePlayer ? (
+            {p.isAlive && onSpectatePlayer ? (
               <button
-                onClick={() => onSelectSpectatePlayer(p.id)}
+                onClick={() => onSpectatePlayer(p.id)}
                 className={`px-2 py-1 rounded text-[10px] font-mono font-bold cursor-pointer transition-colors flex items-center gap-1 ml-auto ${
                   isBeingSpectated
                     ? 'bg-sky-500 text-black font-black shadow-[0_0_10px_rgba(56,189,248,0.5)]'
@@ -202,13 +202,8 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
               </div>
               <div className="text-xs text-slate-400 font-mono mt-0.5 flex flex-wrap items-center gap-3">
                 <span className="text-emerald-400 font-bold">
-                  ● {humanCount} Human / {totalCount} Active (Capacity: {maxCapacity})
+                  ● SOLO ARENA • {totalCount} COMBATANTS ({humanCount} HUMAN)
                 </span>
-                {spectatorCount > 0 && (
-                  <span className="text-sky-400">
-                    👁️ {spectatorCount} Spectators
-                  </span>
-                )}
                 <span className="text-slate-500 uppercase">
                   MODE: {gameMode.toUpperCase()}
                 </span>
@@ -365,11 +360,11 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
         {/* Footer info */}
         <div className="bg-slate-900/90 border-t border-slate-800 px-4 py-3 flex flex-col sm:flex-row justify-between items-center text-slate-400 text-xs font-mono gap-2">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
-            <span>Dedicated Server Sharding: 10 Players per Server with Auto-Overflow</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span>Solo MVP Arena • AI bots are excluded; your score syncs to the global leaderboard</span>
           </div>
           <div className="text-slate-500 text-[11px]">
-            Press [TAB] or click anywhere outside to return to combat
+            Press [TAB] or click close to return to combat
           </div>
         </div>
       </div>

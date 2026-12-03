@@ -1,105 +1,53 @@
-import React, { useEffect, useState } from 'react';
-import { GameMode, PlayerState, VotingState } from '../types/game';
-import { MAP_OPTIONS, addPlayerCoins } from '../game/loadoutData';
+import React, { useState } from 'react';
+import { GameMode, LeaderboardData, MapId, PlayerState } from '../types/game';
+import { MAP_OPTIONS } from '../game/loadoutData';
+import { SoloMatchSummary } from '../game/soloEngine';
 import {
   Trophy,
-  Swords,
   MapPin,
-  Clock,
   Coins,
-  Check,
-  Award,
-  Vote,
-  Shield,
-  Zap,
+  CheckCircle2,
+  RefreshCw,
+  Play,
+  Home,
+  Swords,
 } from 'lucide-react';
 import { sounds } from '../game/audio';
 
 interface MatchEndVoteModalProps {
   localPlayer: PlayerState | null;
-  votingState?: VotingState;
-  winner: string | null;
-  gameMode: GameMode;
-  teamScores?: { alpha: number; bravo: number };
-  onCastVote: (mapId: string, gameMode: GameMode) => void;
-  coinsEarned?: number;
+  summary: SoloMatchSummary | null;
+  isSyncingScore: boolean;
+  syncStatusText: string;
+  syncedRank: number | null;
+  leaderboardData: LeaderboardData;
+  onDeployNext: (mapId: MapId, gameMode: GameMode) => void;
+  onOpenLeaderboard: () => void;
+  onReturnToMenu: () => void;
 }
 
 export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
   localPlayer,
-  votingState,
-  winner,
-  gameMode,
-  teamScores,
-  onCastVote,
-  coinsEarned,
+  summary,
+  isSyncingScore,
+  syncStatusText,
+  syncedRank,
+  leaderboardData,
+  onDeployNext,
+  onOpenLeaderboard,
+  onReturnToMenu,
 }) => {
-  const [selectedMap, setSelectedMap] = useState<string>('cyber-complex');
-  const [selectedMode, setSelectedMode] = useState<GameMode>('ffa');
-  const [hasVoted, setHasVoted] = useState<boolean>(false);
-  const [timeRemaining, setTimeRemaining] = useState<number>(15);
-  const [awardedCoins, setAwardedCoins] = useState<number>(0);
+  const [selectedMap, setSelectedMap] = useState<MapId>(summary?.mapId || 'cyber-complex');
+  const [selectedMode, setSelectedMode] = useState<GameMode>(summary?.gameMode || 'ffa');
 
-  // Compute and credit coins once when match ends
-  useEffect(() => {
-    if (!localPlayer) return;
-    // Calculate coins: kills * 10, assists * 5, plus win bonus
-    const killCoins = (localPlayer.kills || 0) * 10;
-    const assistCoins = (localPlayer.assists || 0) * 5;
-    let winBonus = 0;
-    if (gameMode === 'tdm') {
-      const isWinner =
-        (teamScores && teamScores.alpha > teamScores.bravo && localPlayer.team === 'alpha') ||
-        (teamScores && teamScores.bravo > teamScores.alpha && localPlayer.team === 'bravo');
-      if (isWinner) winBonus = 50;
-    } else if (winner === localPlayer.name || (gameMode === 'br' && localPlayer.brPlacement === 1)) {
-      winBonus = 100;
-    }
-    const totalCoins = coinsEarned !== undefined ? coinsEarned : killCoins + assistCoins + winBonus;
-    setAwardedCoins(totalCoins);
-    if (totalCoins > 0) {
-      addPlayerCoins(totalCoins);
-      sounds.playKill();
-    }
-  }, []);
+  const isVictory = Boolean(summary?.isVictory);
+  const kills = summary?.kills ?? localPlayer?.kills ?? 0;
+  const deaths = summary?.deaths ?? localPlayer?.deaths ?? 0;
+  const assists = summary?.assists ?? localPlayer?.assists ?? 0;
+  const score = summary?.score ?? localPlayer?.score ?? 0;
+  const coinsAwarded = summary?.coinsAwarded ?? 0;
 
-  // Update countdown timer
-  useEffect(() => {
-    if (!votingState || !votingState.votingEndsAt) return;
-    const interval = setInterval(() => {
-      const remaining = Math.max(0, Math.ceil((votingState.votingEndsAt - Date.now()) / 1000));
-      setTimeRemaining(remaining);
-    }, 200);
-
-    return () => clearInterval(interval);
-  }, [votingState?.votingEndsAt]);
-
-  const handleVote = (mapId: string, mode: GameMode) => {
-    setSelectedMap(mapId);
-    setSelectedMode(mode);
-    setHasVoted(true);
-    onCastVote(mapId, mode);
-    sounds.playAbility();
-  };
-
-  // Tally votes from votingState
-  const getMapVoteCount = (mapId: string) => {
-    if (!votingState?.mapVotes) return 0;
-    return Object.values(votingState.mapVotes).filter((v) => v === mapId).length;
-  };
-
-  const getModeVoteCount = (mode: GameMode) => {
-    if (!votingState?.modeVotes) return 0;
-    return Object.values(votingState.modeVotes).filter((v) => v === mode).length;
-  };
-
-  const isTdm = gameMode === 'tdm';
-  const alphaScore = teamScores?.alpha ?? 0;
-  const bravoScore = teamScores?.bravo ?? 0;
-  const playerTeam = localPlayer?.team;
-  const isPlayerWinner = isTdm
-    ? (alphaScore > bravoScore && playerTeam === 'alpha') || (bravoScore > alphaScore && playerTeam === 'bravo')
-    : winner === localPlayer?.name;
+  const topThisWeek = (leaderboardData?.thisWeek || []).slice(0, 3);
 
   return (
     <div
@@ -107,107 +55,138 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
       className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto font-sans select-none animate-fade-in"
     >
       <div className="bg-slate-950/95 border border-amber-500/50 rounded-2xl w-full max-w-3xl p-6 sm:p-8 shadow-[0_0_60px_rgba(245,158,11,0.3)] relative overflow-hidden backdrop-blur-xl my-auto">
-        {/* Top ambient strip */}
         <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-500 via-sky-400 to-emerald-400 shadow-[0_0_15px_rgba(245,158,11,0.8)]" />
 
-        {/* Header Match Outcome */}
+        {/* Header Outcome */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b border-slate-800 pb-4 mb-5">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-xl bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-amber-400 shadow-[0_0_20px_rgba(245,158,11,0.4)]">
-              <Trophy className="w-6 h-6 animate-bounce" />
+              <Trophy className="w-6 h-6" />
             </div>
             <div>
               <span className="text-[10px] font-mono tracking-widest text-amber-400 uppercase font-bold">
-                Combat Operation Debrief
+                Solo Operation Debrief • Async Leaderboard Sync
               </span>
               <h2 className="text-2xl sm:text-3xl font-black italic tracking-wide text-white flex items-center gap-2">
-                <span>MATCH</span>
-                <span className={isPlayerWinner ? 'text-emerald-400 not-italic' : 'text-amber-500 not-italic'}>
-                  {isPlayerWinner ? 'VICTORY' : 'CONCLUDED'}
+                <span>RUN</span>
+                <span className={isVictory ? 'text-emerald-400 not-italic' : 'text-amber-500 not-italic'}>
+                  {isVictory ? 'VICTORY' : 'COMPLETE'}
                 </span>
               </h2>
             </div>
           </div>
 
-          {/* Voting Countdown */}
-          <div className="bg-slate-900/90 border border-slate-700/80 px-4 py-2 rounded-xl flex items-center gap-2.5 shadow-inner">
-            <Clock className="w-5 h-5 text-amber-400 animate-spin" />
-            <div>
-              <span className="text-[9px] font-mono text-slate-400 uppercase tracking-wider block font-bold">
-                Next Match In
+          {/* Persistent Sync Pill */}
+          <div
+            className={`px-3.5 py-2 rounded-xl border flex items-center gap-2 text-xs font-mono ${
+              isSyncingScore
+                ? 'bg-sky-950/60 border-sky-500/50 text-sky-300'
+                : 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
+            }`}
+          >
+            {isSyncingScore ? (
+              <RefreshCw className="w-4 h-4 animate-spin text-sky-400" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            )}
+            <div className="flex flex-col">
+              <span className="font-bold uppercase">
+                {isSyncingScore ? 'SYNCING SCORE...' : 'SCORE SYNCED'}
               </span>
-              <span className="text-2xl font-black font-mono text-amber-400 tabular-nums">
-                {timeRemaining}s
+              <span className="text-[10px] text-slate-300">
+                {syncedRank ? `Weekly Rank #${syncedRank}` : syncStatusText}
               </span>
             </div>
           </div>
         </div>
 
-        {/* Coin Rewards Banner */}
-        <div className="bg-gradient-to-r from-amber-950/40 via-amber-900/20 to-slate-900 border border-amber-500/40 rounded-xl p-4 mb-6 shadow-inner flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-amber-500/20 border border-amber-400/60 flex items-center justify-center text-amber-300 shadow">
-              <Coins className="w-5 h-5 animate-pulse" />
-            </div>
-            <div>
-              <span className="text-xs font-mono uppercase text-amber-300 font-bold block">
-                Combat Coins Rewarded
-              </span>
-              <span className="text-[11px] text-slate-400">
-                Kills: {localPlayer?.kills || 0} (+{(localPlayer?.kills || 0) * 10}) • Assists: {localPlayer?.assists || 0} (+{(localPlayer?.assists || 0) * 5})
-                {isPlayerWinner && ' • Win Bonus (+50)'}
-              </span>
-            </div>
+        {/* Performance Summary & Coin Rewards */}
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 mb-5 font-mono">
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 text-center">
+            <span className="text-[9px] uppercase text-slate-400 block">Run Score</span>
+            <span className="text-xl font-black text-amber-400">{score.toLocaleString()}</span>
           </div>
-
-          <div className="flex items-center gap-1.5 bg-amber-950/80 border border-amber-500/60 px-4 py-1.5 rounded-lg">
-            <span className="text-lg font-black font-mono text-amber-400">+{awardedCoins}</span>
-            <span className="text-xs font-bold text-amber-300 font-mono">COINS</span>
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 text-center">
+            <span className="text-[9px] uppercase text-slate-400 block">Eliminations</span>
+            <span className="text-xl font-black text-emerald-400">{kills}</span>
+          </div>
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 text-center">
+            <span className="text-[9px] uppercase text-slate-400 block">Deaths</span>
+            <span className="text-xl font-black text-rose-400">{deaths}</span>
+          </div>
+          <div className="bg-slate-900/90 border border-slate-800 rounded-xl p-3 text-center">
+            <span className="text-[9px] uppercase text-slate-400 block">Assists</span>
+            <span className="text-xl font-black text-sky-400">{assists}</span>
+          </div>
+          <div className="bg-amber-950/50 border border-amber-500/40 rounded-xl p-3 text-center col-span-2 sm:col-span-1">
+            <span className="text-[9px] uppercase text-amber-300 flex items-center justify-center gap-1">
+              <Coins className="w-3 h-3" /> Coins
+            </span>
+            <span className="text-xl font-black text-amber-400">+{coinsAwarded}</span>
           </div>
         </div>
 
-        {/* Section 1: Map Voting */}
-        <div className="mb-6">
-          <div className="flex items-center justify-between mb-2.5">
+        {/* Live Global Top 3 Snapshot */}
+        {topThisWeek.length > 0 && (
+          <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-3.5 mb-5">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[10px] font-mono uppercase tracking-widest text-amber-400 font-bold flex items-center gap-1.5">
+                <Trophy className="w-3.5 h-3.5" />
+                <span>Persistent Global Top 3 (Weekly)</span>
+              </span>
+              <button
+                onClick={onOpenLeaderboard}
+                className="text-[10px] font-mono font-bold text-sky-400 hover:text-sky-300 uppercase cursor-pointer"
+              >
+                Open Full Leaderboard →
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 font-mono text-xs">
+              {topThisWeek.map((entry, idx) => (
+                <div
+                  key={entry.id}
+                  className="bg-slate-950/80 border border-slate-800 rounded-lg px-3 py-2 flex items-center justify-between"
+                >
+                  <div className="flex items-center gap-2 truncate">
+                    <span className="font-black text-amber-400">#{idx + 1}</span>
+                    <span className="font-bold text-white truncate">{entry.name}</span>
+                  </div>
+                  <span className="text-amber-300 font-bold">{entry.score.toLocaleString()}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Next Map Selection */}
+        <div className="mb-5">
+          <div className="flex items-center justify-between mb-2">
             <label className="text-xs font-mono uppercase tracking-widest text-slate-300 font-bold flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-amber-400" />
-              <span>Vote For Next Tactical Map</span>
+              <span>Select Next Arena Map</span>
             </label>
-            <span className="text-[10px] font-mono text-slate-400">Majority vote selects arena</span>
           </div>
-
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {MAP_OPTIONS.map((map) => {
               const isSelected = selectedMap === map.id;
-              const voteCount = getMapVoteCount(map.id);
-
               return (
                 <button
                   key={map.id}
-                  onClick={() => handleVote(map.id, selectedMode)}
+                  onClick={() => {
+                    setSelectedMap(map.id);
+                    sounds.playAbility();
+                  }}
                   className={`p-3 rounded-xl border text-left transition-all relative flex flex-col justify-between cursor-pointer ${
                     isSelected
-                      ? 'bg-slate-800/90 border-amber-400 ring-2 ring-amber-400/30 shadow-[0_0_15px_rgba(245,158,11,0.25)]'
-                      : 'bg-slate-900/60 border-slate-800 hover:border-slate-700 hover:bg-slate-800/50'
+                      ? 'bg-slate-800/90 border-amber-400 ring-2 ring-amber-400/30'
+                      : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
                   }`}
                 >
-                  <div
-                    className="w-full h-1 rounded-full mb-2"
-                    style={{ backgroundColor: map.badgeColor }}
-                  />
-                  <div>
-                    <h4 className="font-black text-xs sm:text-sm text-white">{map.name}</h4>
-                    <span className="text-[9px] text-slate-400 block font-mono mt-0.5">{map.theme}</span>
-                  </div>
-
-                  {/* Vote count pill */}
-                  <div className="mt-3 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] font-mono">
-                    <span className="text-slate-500">Votes:</span>
-                    <span className="font-bold text-amber-400">{voteCount}</span>
-                  </div>
-
+                  <div className="w-full h-1 rounded-full mb-2" style={{ backgroundColor: map.badgeColor }} />
+                  <h4 className="font-black text-xs sm:text-sm text-white">{map.name}</h4>
+                  <span className="text-[9px] text-slate-400 font-mono mt-0.5">{map.theme}</span>
                   {isSelected && (
-                    <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-400 text-black font-black text-[9px] flex items-center justify-center shadow">
+                    <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-400 text-black font-black text-[9px] flex items-center justify-center">
                       ✓
                     </div>
                   )}
@@ -217,82 +196,68 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
           </div>
         </div>
 
-        {/* Section 2: Mode Voting */}
+        {/* Next Mode Selection */}
         <div className="mb-6">
-          <div className="flex items-center justify-between mb-2.5">
-            <label className="text-xs font-mono uppercase tracking-widest text-slate-300 font-bold flex items-center gap-1.5">
-              <Vote className="w-3.5 h-3.5 text-sky-400" />
-              <span>Vote For Next Game Mode</span>
-            </label>
-            <span className="text-[10px] font-mono text-slate-400">Choose match objective</span>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <label className="text-xs font-mono uppercase tracking-widest text-slate-300 font-bold flex items-center gap-1.5 mb-2">
+            <Swords className="w-3.5 h-3.5 text-sky-400" />
+            <span>Select Next Combat Mode</span>
+          </label>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {[
-              {
-                id: 'ffa' as GameMode,
-                name: 'Free For All (FFA)',
-                desc: 'Solo respawn deathmatch up to 10-minute cutoff mark.',
-                color: '#f59e0b',
-              },
-              {
-                id: 'tdm' as GameMode,
-                name: 'Team Deathmatch (TDM)',
-                desc: 'Squad Alpha vs Bravo. 10 pts per kill, 5 pts per assist. No friendly fire.',
-                color: '#38bdf8',
-              },
-              {
-                id: 'br' as GameMode,
-                name: 'Battle Royale (BR)',
-                desc: 'Shrinking electric safe zone. Single life elimination.',
-                color: '#10b981',
-              },
+              { id: 'ffa' as GameMode, name: 'FFA Blitz', desc: '120s solo deathmatch' },
+              { id: 'tdm' as GameMode, name: 'Squad TDM', desc: 'Alpha vs Bravo AI' },
+              { id: 'br' as GameMode, name: 'Battle Royale', desc: 'Shrinking storm • 1 life' },
+              { id: 'training' as GameMode, name: 'Training Drills', desc: 'Combat drills' },
             ].map((m) => {
               const isSelected = selectedMode === m.id;
-              const voteCount = getModeVoteCount(m.id);
-
               return (
                 <button
                   key={m.id}
-                  onClick={() => handleVote(selectedMap, m.id)}
-                  className={`p-3 rounded-xl border text-left transition-all relative flex flex-col justify-between cursor-pointer ${
+                  onClick={() => {
+                    setSelectedMode(m.id);
+                    sounds.playAbility();
+                  }}
+                  className={`p-3 rounded-xl border text-left transition-all relative cursor-pointer ${
                     isSelected
-                      ? 'bg-slate-800/90 border-sky-400 ring-2 ring-sky-400/30 shadow-[0_0_15px_rgba(56,189,248,0.25)]'
-                      : 'bg-slate-900/60 border-slate-800 hover:border-slate-700 hover:bg-slate-800/50'
+                      ? 'bg-slate-800/90 border-sky-400 ring-2 ring-sky-400/30'
+                      : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'
                   }`}
                 >
-                  <div>
-                    <h4 className="font-bold text-xs sm:text-sm text-white mb-1">{m.name}</h4>
-                    <p className="text-[10px] text-slate-400 line-clamp-2">{m.desc}</p>
-                  </div>
-
-                  <div className="mt-3 pt-2 border-t border-slate-800/80 flex items-center justify-between text-[10px] font-mono">
-                    <span className="text-slate-500">Votes:</span>
-                    <span className="font-bold text-sky-400">{voteCount}</span>
-                  </div>
-
-                  {isSelected && (
-                    <div className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-sky-400 text-black font-black text-[9px] flex items-center justify-center shadow">
-                      ✓
-                    </div>
-                  )}
+                  <h4 className="font-bold text-xs text-white">{m.name}</h4>
+                  <p className="text-[10px] text-slate-400 mt-0.5">{m.desc}</p>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Footer info */}
-        <div className="pt-3 border-t border-slate-800 flex items-center justify-between text-xs font-mono text-slate-400">
-          <div className="flex items-center gap-1.5 text-emerald-400">
-            {hasVoted && (
-              <>
-                <Check className="w-3.5 h-3.5" />
-                <span>Vote recorded: {selectedMap.toUpperCase()} • {selectedMode.toUpperCase()}</span>
-              </>
-            )}
+        {/* Actions Footer */}
+        <div className="pt-4 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <button
+            onClick={onReturnToMenu}
+            className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white font-mono text-xs font-bold uppercase flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <Home className="w-4 h-4" />
+            <span>COMMAND CENTER</span>
+          </button>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              onClick={onOpenLeaderboard}
+              className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 font-mono text-xs font-bold uppercase flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Trophy className="w-4 h-4 text-amber-400" />
+              <span>LEADERBOARD</span>
+            </button>
+
+            <button
+              onClick={() => onDeployNext(selectedMap, selectedMode)}
+              className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-[0_0_20px_rgba(245,158,11,0.4)] transition-all"
+            >
+              <Play className="w-4 h-4 fill-black" />
+              <span>PLAY AGAIN ({selectedMode.toUpperCase()})</span>
+            </button>
           </div>
-          <span className="text-slate-500">Auto-starting match when timer expires...</span>
         </div>
       </div>
     </div>

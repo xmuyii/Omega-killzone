@@ -1,144 +1,126 @@
 import React, { useState, useEffect } from 'react';
-import { HeroId, GameMode, LeaderboardData, LeaderboardTab, ServerRoomInfo } from '../types/game';
+import { HeroId, GameMode, LeaderboardData, LeaderboardTab, MapId, TeamId } from '../types/game';
 import { HERO_DEFINITIONS, FIXED_CHARACTERS } from '../game/constants';
+import { MAP_OPTIONS } from '../game/loadoutData';
 import {
   Shield,
   Crosshair,
   Zap,
   Flame,
   Trophy,
-  Server,
   Settings,
   Users,
-  Eye,
   Play,
   Volume2,
   VolumeX,
-  Edit2,
   Check,
   Award,
-  Sparkles,
   ShoppingBag,
   Target,
   RefreshCw,
   Maximize2,
-  Key,
-  Copy,
-  FileText,
-  CheckCircle2,
   X,
   Database,
-  Globe,
+  Swords,
+  MapPin,
 } from 'lucide-react';
 import { sounds } from '../game/audio';
 import { requestLandscapeMode } from '../utils/orientation';
 import { CharacterAvatar } from './CharacterAvatar';
+import { INITIAL_LEADERBOARD_DATA } from '../game/leaderboardData';
 
 interface MilitaryMainMenuProps {
   playerName: string;
   onUpdatePlayerName: (newName: string) => void;
   selectedHeroId: HeroId;
   onSelectHero: (heroId: HeroId) => void;
-  onJoinRoom: (roomId: string, mode: GameMode, asSpectator?: boolean) => void;
-  onOpenLeaderboard?: (tab?: LeaderboardTab) => void;
+  onStartSoloMatch: (config: { mapId: MapId; gameMode: GameMode; roomId: string; team?: TeamId }) => void;
+  onRefreshLeaderboard?: () => void;
+  isRefreshingLeaderboard?: boolean;
   onOpenShop: () => void;
   onOpenLastWeekWinners: () => void;
   onOpenCustomLobby?: () => void;
+  onOpenAuthModal?: () => void;
   leaderboardData: LeaderboardData;
   playerCoins: number;
 }
+
+const SOLO_MISSION_PRESETS: Array<{
+  id: string;
+  title: string;
+  subtitle: string;
+  mode: GameMode;
+  mapId: MapId;
+  roomId: string;
+  badge: string;
+}> = [
+  {
+    id: 'ffa-blitz',
+    title: 'FFA Blitz',
+    subtitle: '120s high-tempo solo deathmatch',
+    mode: 'ffa',
+    mapId: 'cyber-complex',
+    roomId: 'solo-ffa-blitz',
+    badge: 'CLASSIC',
+  },
+  {
+    id: 'tdm-skirmish',
+    title: 'Squad Skirmish',
+    subtitle: 'Alpha vs Bravo AI tactical warfare',
+    mode: 'tdm',
+    mapId: 'bunker-9',
+    roomId: 'solo-tdm-skirmish',
+    badge: 'SQUAD',
+  },
+  {
+    id: 'br-survival',
+    title: 'Battle Royale',
+    subtitle: 'Shrinking storm zone • 1 life',
+    mode: 'br',
+    mapId: 'desert-outpost',
+    roomId: 'solo-br-survival',
+    badge: 'SURVIVAL',
+  },
+  {
+    id: 'sector-8',
+    title: 'Sector 8 Crucible',
+    subtitle: 'Global + Sector 8 leaderboard sync',
+    mode: 'tdm',
+    mapId: 'neon-slums',
+    roomId: 'sector-8',
+    badge: 'RANKED +',
+  },
+];
 
 export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
   playerName,
   onUpdatePlayerName,
   selectedHeroId,
   onSelectHero,
-  onJoinRoom,
-  onOpenLeaderboard,
+  onStartSoloMatch,
+  onRefreshLeaderboard,
+  isRefreshingLeaderboard = false,
   onOpenShop,
   onOpenLastWeekWinners,
   onOpenCustomLobby,
+  onOpenAuthModal,
   leaderboardData,
   playerCoins,
 }) => {
-  // Navigation tabs in main menu: 'home' | 'servers' | 'characters' | 'leaderboards' | 'settings'
-  const [activeView, setActiveView] = useState<'home' | 'servers' | 'characters' | 'leaderboards' | 'settings'>('home');
+  const [activeView, setActiveView] = useState<'home' | 'missions' | 'characters' | 'leaderboards' | 'settings'>('home');
   const [leaderboardTab, setLeaderboardTab] = useState<LeaderboardTab>('thisWeek');
-  const [rooms, setRooms] = useState<ServerRoomInfo[]>([]);
-  const [isLoadingRooms, setIsLoadingRooms] = useState<boolean>(false);
+  const safeLeaderboardData = leaderboardData || INITIAL_LEADERBOARD_DATA;
+  const [selectedMap, setSelectedMap] = useState<MapId>('cyber-complex');
+  const [selectedMode, setSelectedMode] = useState<GameMode>('ffa');
+  const [selectedTeam, setSelectedTeam] = useState<TeamId>('alpha');
+  const [syncToSector8, setSyncToSector8] = useState<boolean>(false);
   const [editingName, setEditingName] = useState<string>(playerName);
   const [nameSavedNotice, setNameSavedNotice] = useState<boolean>(false);
   const [soundMuted, setSoundMuted] = useState<boolean>(false);
-  const [dbStatus, setDbStatus] = useState<any>(null);
-  const [sqlSchema, setSqlSchema] = useState<string>('');
-  const [showSqlModal, setShowSqlModal] = useState<boolean>(false);
-  const [copiedSchema, setCopiedSchema] = useState<boolean>(false);
-
-  // Fetch live database connection and key info
-  const fetchDbStatus = async () => {
-    try {
-      const res = await fetch('/api/database/status');
-      if (res.ok) {
-        const data = await res.json();
-        setDbStatus(data);
-      }
-    } catch {
-      // Ignore
-    }
-  };
-
-  const fetchSqlSchema = async () => {
-    try {
-      const res = await fetch('/api/database/schema');
-      if (res.ok) {
-        const text = await res.text();
-        setSqlSchema(text);
-      }
-    } catch {
-      // Ignore
-    }
-  };
 
   useEffect(() => {
-    fetchDbStatus();
-  }, []);
-
-  // Fetch available rooms from /api/rooms
-  const fetchRooms = async () => {
-    setIsLoadingRooms(true);
-    try {
-      const res = await fetch('/api/rooms');
-      if (res.ok) {
-        const data = await res.json();
-        const rawRooms = Array.isArray(data)
-          ? data
-          : Array.isArray(data?.rooms)
-          ? data.rooms
-          : [];
-
-        const formattedRooms: ServerRoomInfo[] = rawRooms.map((r: any) => ({
-          id: r.id || 'room',
-          name: r.name || r.id || 'Sector Room',
-          region: r.region || 'US-EAST',
-          mode: (r.mode || r.gameMode || 'ffa') as GameMode,
-          playerCount: typeof r.playerCount === 'number' ? r.playerCount : 0,
-          maxPlayers: typeof r.maxPlayers === 'number' ? r.maxPlayers : (r.maxCapacity || 8),
-          status: (r.status === 'in_progress' || r.status === 'ACTIVE COMBAT' || r.playerCount > 0) ? 'in_progress' : 'waiting',
-        }));
-        setRooms(formattedRooms);
-      }
-    } catch (e) {
-      console.warn('Failed to fetch rooms:', e);
-    } finally {
-      setIsLoadingRooms(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchRooms();
-    const interval = setInterval(fetchRooms, 4000);
-    return () => clearInterval(interval);
-  }, []);
+    setEditingName(playerName);
+  }, [playerName]);
 
   const handleSaveName = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -211,18 +193,15 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
             COMMAND CENTER
           </button>
           <button
-            onClick={() => {
-              setActiveView('servers');
-              fetchRooms();
-            }}
+            onClick={() => setActiveView('missions')}
             className={`px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
-              activeView === 'servers'
+              activeView === 'missions'
                 ? 'bg-amber-500 text-black border border-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.3)]'
                 : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent'
             }`}
           >
-            <Server className="w-3.5 h-3.5" />
-            <span>SERVERS</span>
+            <Swords className="w-3.5 h-3.5" />
+            <span>SOLO MISSIONS</span>
           </button>
           <button
             onClick={() => setActiveView('characters')}
@@ -287,13 +266,23 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
             <Settings className="w-4 h-4" />
           </button>
 
-          <div className="bg-slate-900/90 border border-slate-700 px-3 py-1.5 rounded flex items-center gap-2">
+          <button
+            onClick={onOpenAuthModal}
+            className="bg-slate-900/90 hover:bg-slate-850 border border-sky-500/40 hover:border-sky-400 px-3 py-1.5 rounded flex items-center gap-2 cursor-pointer transition-all shadow-md group"
+            title="Operative Supabase Login & Persistence [PIN Auth]"
+          >
             <span
               className="w-2.5 h-2.5 rounded-full"
               style={{ backgroundColor: currentHero.color }}
             />
-            <span className="text-xs font-bold text-white uppercase">{playerName}</span>
-          </div>
+            <span className="text-xs font-bold text-white uppercase group-hover:text-sky-300 transition-colors">
+              {playerName}
+            </span>
+            <span className="text-[9px] text-sky-400 font-mono bg-sky-950 px-1 py-0.5 rounded border border-sky-800 flex items-center gap-1">
+              <Shield className="w-2.5 h-2.5" />
+              LOGIN
+            </span>
+          </button>
         </div>
       </header>
 
@@ -307,69 +296,79 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
               <div>
                 <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-bold uppercase mb-3">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  COMBAT SQUADRONS ACTIVE // PROTOCOL 0
+                  SOLO MVP // ASYNC GLOBAL LEADERBOARD SYNC
                 </div>
                 <h1 className="text-4xl sm:text-6xl font-black italic tracking-tight uppercase text-white font-mono leading-none">
-                  TACTICAL <span className="text-amber-500">ENGAGEMENT</span>
+                  SOLO <span className="text-amber-500">ENGAGEMENT</span>
                 </h1>
                 <p className="text-sm sm:text-base text-slate-400 mt-3 max-w-xl font-mono leading-relaxed">
-                  Fast-paced 2D top-down military combat. Fixed tactical operator classes, frag grenades, deployable automated turrets, sidearm pistol fallback, and server-wide leaderboards.
+                  Play anytime at your own convenience against adaptive AI combat squads. Every completed run automatically syncs your callsign and cumulative score to the persistent global leaderboard.
                 </p>
               </div>
 
-              {/* Action Buttons: PLAY GAME -> Opens Server Browser */}
+              {/* Action Buttons */}
               <div className="flex flex-wrap items-center gap-4">
                 <button
-                  onClick={() => {
-                    setActiveView('servers');
-                    fetchRooms();
-                  }}
+                  onClick={() =>
+                    onStartSoloMatch({
+                      mapId: 'cyber-complex',
+                      gameMode: 'ffa',
+                      roomId: 'solo-ffa-blitz',
+                    })
+                  }
                   className="px-8 py-4 rounded-lg bg-amber-500 hover:bg-amber-400 active:scale-95 text-black font-black uppercase text-base tracking-wider font-mono transition-all shadow-[0_0_30px_rgba(245,158,11,0.4)] flex items-center gap-3 cursor-pointer group"
                 >
                   <Play className="w-5 h-5 fill-black group-hover:scale-110 transition-transform" />
-                  <span>PLAY GAME // BROWSE SERVERS</span>
+                  <span>QUICK DEPLOY // SOLO RUN</span>
                 </button>
 
                 <button
-                  onClick={() => setActiveView('leaderboards')}
+                  onClick={() => setActiveView('missions')}
                   className="px-5 py-4 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700 hover:border-amber-500/50 font-bold uppercase text-xs font-mono transition-all flex items-center gap-2 cursor-pointer shadow-lg"
                 >
-                  <Trophy className="w-4 h-4 text-amber-400" />
-                  <span>VIEW LEADERBOARDS</span>
+                  <Swords className="w-4 h-4 text-amber-400" />
+                  <span>CHOOSE MODE & MAP</span>
                 </button>
 
                 {onOpenCustomLobby && (
                   <button
                     onClick={onOpenCustomLobby}
                     className="px-4 py-4 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-sky-400 border border-sky-500/40 hover:border-sky-400 font-bold uppercase text-xs font-mono transition-all flex items-center gap-2 cursor-pointer shadow-lg"
-                    title="Open tactical deployment briefing modal"
+                    title="Open custom loadout & solo mission briefing"
                   >
                     <Crosshair className="w-4 h-4 text-sky-400" />
-                    <span>CUSTOM DEPLOY</span>
+                    <span>CUSTOM BRIEFING</span>
                   </button>
                 )}
               </div>
 
-              {/* Quick Server Live Snapshot */}
+              {/* Quick Solo Mission Presets */}
               <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-4 font-mono">
                 <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
                   <span className="flex items-center gap-2 font-bold uppercase text-slate-300">
-                    <Server className="w-3.5 h-3.5 text-amber-400" />
-                    LIVE SERVERS ONLINE
+                    <Target className="w-3.5 h-3.5 text-amber-400" />
+                    INSTANT SOLO OPERATIONS
                   </span>
-                  <span className="text-emerald-400">{(Array.isArray(rooms) ? rooms : []).length} ACTIVE BATTLEFIELDS</span>
+                  <span className="text-emerald-400">NO WAIT • PLAY ANYTIME</span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {(Array.isArray(rooms) ? rooms : []).slice(0, 4).map((r) => (
+                  {SOLO_MISSION_PRESETS.map((preset) => (
                     <div
-                      key={r.id}
-                      onClick={() => onJoinRoom(r.id, r.mode)}
-                      className="bg-slate-900/80 hover:bg-slate-800 p-2 rounded border border-slate-800 hover:border-amber-500/50 cursor-pointer transition-all text-[11px]"
+                      key={preset.id}
+                      onClick={() =>
+                        onStartSoloMatch({
+                          mapId: preset.mapId,
+                          gameMode: preset.mode,
+                          roomId: preset.roomId,
+                        })
+                      }
+                      className="bg-slate-900/80 hover:bg-slate-800 p-2.5 rounded border border-slate-800 hover:border-amber-500/50 cursor-pointer transition-all text-[11px]"
                     >
-                      <div className="font-bold text-white truncate">{r.name}</div>
-                      <div className="text-slate-400 flex items-center justify-between mt-1">
-                        <span className="text-[10px] uppercase text-amber-400">{r.mode.toUpperCase()}</span>
-                        <span className="text-emerald-400">{r.playerCount}/{r.maxPlayers}</span>
+                      <div className="font-bold text-white truncate">{preset.title}</div>
+                      <div className="text-[10px] text-slate-400 truncate mt-0.5">{preset.subtitle}</div>
+                      <div className="text-slate-400 flex items-center justify-between mt-1.5">
+                        <span className="text-[9px] uppercase text-amber-400 font-bold">{preset.mode.toUpperCase()}</span>
+                        <span className="text-emerald-400 text-[9px] font-bold">{preset.badge}</span>
                       </div>
                     </div>
                   ))}
@@ -395,7 +394,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                 <div className="space-y-2">
                   {/* Podium Top 3 */}
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                    {(leaderboardData.thisWeek || []).slice(0, 3).map((entry, idx) => (
+                    {(safeLeaderboardData.thisWeek || []).slice(0, 3).map((entry, idx) => (
                       <div
                         key={entry.id}
                         onClick={() => setActiveView('leaderboards')}
@@ -421,7 +420,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
 
                   {/* Ranks 4 to 10 Honor Roll */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-                    {(leaderboardData.thisWeek || []).slice(3, 10).map((entry, idx) => {
+                    {(safeLeaderboardData.thisWeek || []).slice(3, 10).map((entry, idx) => {
                       return (
                         <div
                           key={entry.id}
@@ -548,187 +547,152 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
           </div>
         )}
 
-        {/* VIEW 2: SERVER BROWSER */}
-        {activeView === 'servers' && (
-          <div className="bg-[#080d19] border border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl flex flex-col max-h-[80vh]">
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-4 border-b border-slate-800">
+        {/* VIEW 2: SOLO MISSIONS CONFIGURATOR */}
+        {activeView === 'missions' && (
+          <div className="bg-[#080d19] border border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl flex flex-col max-h-[82vh] overflow-y-auto space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800">
               <div>
                 <div className="text-[10px] uppercase font-mono text-amber-400 font-bold">
-                  SERVER DIRECTORY // GLOBAL COMBAT INFRASTRUCTURE
+                  SOLO DEPLOYMENT // ASYNC LEADERBOARD CIRCUIT
                 </div>
                 <h2 className="text-xl sm:text-2xl font-black italic uppercase text-white font-mono">
-                  AVAILABLE COMBAT SERVERS
+                  CONFIGURE SOLO MISSION
                 </h2>
               </div>
 
-              <div className="flex items-center gap-3">
-                <button
-                  onClick={fetchRooms}
-                  disabled={isLoadingRooms}
-                  className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingRooms ? 'animate-spin' : ''}`} />
-                  <span>REFRESH LIST</span>
-                </button>
-                <button
-                  onClick={() => setActiveView('home')}
-                  className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-xs uppercase cursor-pointer"
-                >
-                  RETURN
-                </button>
+              <button
+                onClick={() => setActiveView('home')}
+                className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-xs uppercase cursor-pointer"
+              >
+                RETURN
+              </button>
+            </div>
+
+            {/* Step 1: Combat Mode */}
+            <div>
+              <label className="text-xs font-mono uppercase text-slate-300 font-bold flex items-center gap-1.5 mb-2.5">
+                <Swords className="w-4 h-4 text-amber-400" />
+                <span>1. Select Combat Mode</span>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                {[
+                  { id: 'ffa' as GameMode, name: 'FFA Blitz', desc: '120s deathmatch vs 5 AI operatives. Highest score wins.' },
+                  { id: 'tdm' as GameMode, name: 'Squad Skirmish', desc: '150s Alpha vs Bravo with AI squadmates. First to 100 pts.' },
+                  { id: 'br' as GameMode, name: 'Battle Royale', desc: 'Shrinking safezone, 1 life. Survive & eliminate rivals.' },
+                  { id: 'training' as GameMode, name: 'Training Crucible', desc: '180s drills for abilities, turrets & loadouts.' },
+                ].map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => setSelectedMode(m.id)}
+                    className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      selectedMode === m.id
+                        ? 'bg-amber-500/15 border-amber-400 ring-1 ring-amber-400/50'
+                        : 'bg-slate-900/70 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="font-black text-sm text-white uppercase">{m.name}</div>
+                    <div className="text-[11px] text-slate-400 mt-1 leading-snug">{m.desc}</div>
+                  </button>
+                ))}
               </div>
             </div>
 
-            {/* PERSISTENT MMO BASE-BUILDING SECTOR INTEGRATION BANNER */}
-            <div className="mb-4 bg-gradient-to-r from-amber-950/40 via-slate-900 to-sky-950/40 border border-amber-500/40 rounded-xl p-3.5 shadow-lg">
-              <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-                <div className="flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/50 flex items-center justify-center text-amber-400 shrink-0 mt-0.5">
-                    <Database className="w-4 h-4" />
-                  </div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-mono font-bold text-amber-400 uppercase tracking-wider">
-                        PERSISTENT MMO BASE LINK // SECTOR SYNCHRONIZATION
-                      </span>
-                      <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-mono font-bold">
-                        SECTOR 8 CONNECTED
-                      </span>
-                    </div>
-                    <p className="text-[11px] font-mono text-slate-300 mt-0.5">
-                      Combat in <span className="text-amber-300 font-bold">Omega Killzone 0</span> directly defends and secures base installations, defenses, and resource grids in your persistent MMO universe. When entering a sector like <span className="text-white font-bold">Sector 8</span>, matches settle live frontline territory control.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Quick Sector 8 Teleport Button */}
-                <div className="flex items-center gap-2 w-full md:w-auto shrink-0">
+            {/* TDM Squad picker */}
+            {selectedMode === 'tdm' && (
+              <div>
+                <label className="text-xs font-mono uppercase text-slate-300 font-bold flex items-center gap-1.5 mb-2">
+                  <Users className="w-4 h-4 text-sky-400" />
+                  <span>Select Your Squad</span>
+                </label>
+                <div className="grid grid-cols-2 gap-3 max-w-md">
                   <button
-                    onClick={() => onJoinRoom('sector-8', 'tdm', false)}
-                    className="flex-1 md:flex-initial px-4 py-2 rounded-lg bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-mono font-black text-xs uppercase flex items-center justify-center gap-1.5 shadow-[0_0_15px_rgba(245,158,11,0.4)] cursor-pointer transition-all"
+                    onClick={() => setSelectedTeam('alpha')}
+                    className={`py-2 px-3 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                      selectedTeam === 'alpha'
+                        ? 'bg-sky-950 border-sky-400 text-sky-300'
+                        : 'bg-slate-900 border-slate-800 text-slate-400'
+                    }`}
                   >
-                    <Zap className="w-3.5 h-3.5 fill-black" />
-                    <span>TELEPORT TO SECTOR 8</span>
+                    SQUAD ALPHA (BLUE)
+                  </button>
+                  <button
+                    onClick={() => setSelectedTeam('bravo')}
+                    className={`py-2 px-3 rounded-lg border text-xs font-mono font-bold cursor-pointer ${
+                      selectedTeam === 'bravo'
+                        ? 'bg-rose-950 border-rose-400 text-rose-300'
+                        : 'bg-slate-900 border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    SQUAD BRAVO (RED)
                   </button>
                 </div>
               </div>
+            )}
+
+            {/* Step 2: Map Picker */}
+            <div>
+              <label className="text-xs font-mono uppercase text-slate-300 font-bold flex items-center gap-1.5 mb-2.5">
+                <MapPin className="w-4 h-4 text-amber-400" />
+                <span>2. Select Tactical Arena Map</span>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                {MAP_OPTIONS.map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => setSelectedMap(m.id)}
+                    className={`p-3.5 rounded-xl border text-left transition-all cursor-pointer ${
+                      selectedMap === m.id
+                        ? 'bg-slate-800/90 border-amber-400 ring-1 ring-amber-400/50'
+                        : 'bg-slate-900/70 border-slate-800 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="w-full h-1 rounded-full mb-2" style={{ backgroundColor: m.badgeColor }} />
+                    <div className="font-black text-sm text-white">{m.name}</div>
+                    <div className="text-[10px] text-amber-400 mt-0.5">{m.theme}</div>
+                    <div className="text-[10px] text-slate-400 mt-1 line-clamp-2">{m.description}</div>
+                  </button>
+                ))}
+              </div>
             </div>
 
-            {/* Servers Table */}
-            <div className="flex-1 overflow-y-auto pr-1">
-              <table className="w-full text-left font-mono text-xs">
-                <thead>
-                  <tr className="text-[10px] uppercase text-slate-500 border-b border-slate-800 pb-2">
-                    <th className="py-2.5 px-3">SERVER / SECTOR NAME</th>
-                    <th className="py-2.5 px-3">REGION</th>
-                    <th className="py-2.5 px-3">COMBAT MODE</th>
-                    <th className="py-2.5 px-3 text-center">OPERATIVES</th>
-                    <th className="py-2.5 px-3 text-center">STATUS</th>
-                    <th className="py-2.5 px-3 text-right">DEPLOYMENT</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60">
-                  {(Array.isArray(rooms) ? rooms : []).length === 0 ? (
-                    <tr>
-                      <td colSpan={6} className="py-8 text-center text-slate-500 font-mono text-xs">
-                        {isLoadingRooms ? 'SCANNING SECURE SATELLITE LINKS FOR BATTLEFIELDS...' : 'NO SERVERS DETECTED. INITIALIZING LOCAL SIMULATION...'}
-                      </td>
-                    </tr>
-                  ) : (
-                    (Array.isArray(rooms) ? rooms : []).map((room) => {
-                      const isFull = room.playerCount >= room.maxPlayers;
-                      return (
-                      <tr
-                        key={room.id}
-                        className="hover:bg-slate-850/40 transition-colors group"
-                      >
-                        {/* Name */}
-                        <td className="py-3 px-3">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-white group-hover:text-amber-400 transition-colors">
-                              {room.name}
-                            </span>
-                            {room.sectorMmoInfo && (
-                              <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[9px] font-bold">
-                                SECTOR {room.sectorMmoInfo.sectorNumber} MMO
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[10px] text-slate-500 flex items-center gap-2 mt-0.5 flex-wrap">
-                            <span>ID: {room.id}</span>
-                            {room.sectorMmoInfo && (
-                              <span className="text-amber-400/90 font-medium">
-                                • {room.sectorMmoInfo.baseStatus}
-                              </span>
-                            )}
-                          </div>
-                        </td>
+            {/* Step 3: Leaderboard Circuit */}
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold text-amber-400 uppercase flex items-center gap-1.5">
+                  <Database className="w-4 h-4" />
+                  <span>Leaderboard Score Sync Target</span>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Scores always sync to the Global Weekly/Daily/All-Time Leaderboard under callsign <strong className="text-white">{playerName}</strong>. Enable Sector 8 to also record to Sector 8 standings.
+                </p>
+              </div>
+              <button
+                onClick={() => setSyncToSector8((v) => !v)}
+                className={`px-3.5 py-2 rounded-lg border text-xs font-mono font-bold cursor-pointer shrink-0 transition-all ${
+                  syncToSector8
+                    ? 'bg-amber-500 text-black border-amber-400'
+                    : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+                }`}
+              >
+                {syncToSector8 ? 'SECTOR 8 + GLOBAL ON' : 'GLOBAL CIRCUIT (CLICK FOR SECTOR 8)'}
+              </button>
+            </div>
 
-                        {/* Region */}
-                        <td className="py-3 px-3 text-slate-400">
-                          {room.region}
-                        </td>
-
-                        {/* Mode */}
-                        <td className="py-3 px-3">
-                          <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-amber-300 font-bold uppercase text-[10px]">
-                            {room.mode.toUpperCase()}
-                          </span>
-                        </td>
-
-                        {/* Operatives Count */}
-                        <td className="py-3 px-3 text-center font-bold">
-                          <span className={isFull ? 'text-rose-400' : 'text-emerald-400'}>
-                            {room.playerCount}
-                          </span>
-                          <span className="text-slate-500"> / {room.maxPlayers}</span>
-                        </td>
-
-                        {/* Status */}
-                        <td className="py-3 px-3 text-center">
-                          <span
-                            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[10px] font-bold ${
-                              room.status === 'in_progress'
-                                ? 'bg-amber-500/10 text-amber-400 border border-amber-500/30'
-                                : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
-                            }`}
-                          >
-                            <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
-                            {room.status === 'in_progress' ? 'COMBAT ACTIVE' : 'LOBBY OPEN'}
-                          </span>
-                        </td>
-
-                        {/* Actions: Deploy or Spectate */}
-                        <td className="py-3 px-3 text-right">
-                          <div className="flex items-center justify-end gap-2">
-                            <button
-                              onClick={() => onJoinRoom(room.id, room.mode, false)}
-                              disabled={isFull}
-                              className={`px-3 py-1 rounded text-xs font-mono font-bold uppercase transition-all flex items-center gap-1 cursor-pointer ${
-                                isFull
-                                  ? 'bg-slate-800 text-slate-600 cursor-not-allowed border border-slate-800'
-                                  : 'bg-amber-500 hover:bg-amber-400 text-black shadow-[0_0_12px_rgba(245,158,11,0.25)]'
-                              }`}
-                            >
-                              <Play className="w-3 h-3 fill-black" />
-                              <span>DEPLOY</span>
-                            </button>
-
-                            <button
-                              onClick={() => onJoinRoom(room.id, room.mode, true)}
-                              className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 text-xs font-mono flex items-center gap-1 cursor-pointer transition-colors"
-                              title="Join as Spectator"
-                            >
-                              <Eye className="w-3 h-3 text-sky-400" />
-                              <span className="hidden sm:inline">SPECTATE</span>
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  }))}
-                </tbody>
-              </table>
+            <div className="pt-2 flex justify-end">
+              <button
+                onClick={() =>
+                  onStartSoloMatch({
+                    mapId: selectedMap,
+                    gameMode: selectedMode,
+                    roomId: syncToSector8 ? 'sector-8' : `solo-${selectedMode}`,
+                    team: selectedMode === 'tdm' ? selectedTeam : undefined,
+                  })
+                }
+                className="px-8 py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-[0_0_25px_rgba(245,158,11,0.4)] transition-all"
+              >
+                <Zap className="w-4 h-4 fill-black" />
+                <span>DEPLOY SOLO RUN NOW</span>
+              </button>
             </div>
           </div>
         )}
@@ -845,6 +809,16 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
               </div>
 
               <div className="flex items-center gap-2">
+                {onRefreshLeaderboard && (
+                  <button
+                    onClick={onRefreshLeaderboard}
+                    disabled={isRefreshingLeaderboard}
+                    className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-sky-300 border border-slate-700 text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingLeaderboard ? 'animate-spin' : ''}`} />
+                    <span>REFRESH</span>
+                  </button>
+                )}
                 <button
                   onClick={onOpenLastWeekWinners}
                   className="px-3 py-1.5 rounded bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer"
@@ -854,14 +828,11 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                   <span>LAST WEEK'S CHAMPIONS</span>
                 </button>
                 <button
-                  onClick={() => {
-                    setActiveView('servers');
-                    fetchRooms();
-                  }}
+                  onClick={() => setActiveView('missions')}
                   className="px-3.5 py-1.5 rounded bg-amber-500 hover:bg-amber-400 text-black text-xs font-mono font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 shadow-[0_0_12px_rgba(245,158,11,0.3)]"
                 >
                   <Play className="w-3.5 h-3.5 fill-black" />
-                  <span>DEPLOY TO COMBAT</span>
+                  <span>DEPLOY SOLO RUN</span>
                 </button>
                 <button
                   onClick={() => setActiveView('home')}
@@ -916,7 +887,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-850">
-                  {((leaderboardData[leaderboardTab] || [])).map((entry, idx) => {
+                  {((safeLeaderboardData[leaderboardTab] || [])).map((entry, idx) => {
                     const hero = HERO_DEFINITIONS[entry.heroId] || HERO_DEFINITIONS.sniper;
                     const isTop1 = idx === 0;
                     const isTop2 = idx === 1;
@@ -1063,140 +1034,16 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
               </button>
             </div>
 
-            {/* Persistent Database & Supabase Integration Status */}
-            <div className="border-t border-slate-800 pt-4 mt-4">
-              <div className="flex items-center justify-between mb-2">
-                <div>
-                  <div className="text-xs font-bold text-slate-300 font-mono uppercase flex items-center gap-2">
-                    <Server className="w-3.5 h-3.5 text-amber-400" />
-                    <span>PERSISTENT DATABASE // SUPABASE SYNC</span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 font-mono">
-                    Stores all player tokens, values & tournament leaderboards
-                  </div>
-                </div>
-                <span className="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                  PERSISTENCE ACTIVE
-                </span>
-              </div>
-
-              <div className="bg-slate-900/90 border border-slate-800 rounded-lg p-4 text-xs font-mono space-y-3 mt-2">
-                <div className="flex flex-wrap justify-between items-center text-[11px] pb-2 border-b border-slate-800">
-                  <span className="text-slate-400">Database Engine:</span>
-                  <span className="text-amber-400 font-bold">
-                    {dbStatus?.provider === 'supabase' ? 'Supabase PostgreSQL (Cloud)' : 'Local Persistent Storage (Active & Ready)'}
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap justify-between items-center text-[11px] pb-2 border-b border-slate-800">
-                  <span className="text-slate-400 flex items-center gap-1.5">
-                    <Key className="w-3 h-3 text-sky-400" />
-                    <span>Active Key Authorization:</span>
-                  </span>
-                  <span className="text-sky-400 font-semibold">
-                    {dbStatus?.keyTypeDescription || 'Local File Storage'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-                  <div className="bg-slate-950/80 border border-amber-500/30 rounded p-2.5">
-                    <div className="flex items-center gap-1.5 text-amber-400 font-bold text-[11px] mb-1">
-                      <Key className="w-3.5 h-3.5" />
-                      <span>SERVICE ROLE KEY (RECOMMENDED)</span>
-                    </div>
-                    <p className="text-[10px] text-slate-400 leading-relaxed">
-                      For server hosting on <strong className="text-slate-200">Railway</strong> or Docker: set <code className="text-amber-300">SUPABASE_SERVICE_ROLE_KEY</code>. It gives the Node.js game server admin authority to update player tokens and weekly leaderboards directly without requiring user logins or RLS restrictions.
-                    </p>
-                  </div>
-
-                  <div className="bg-slate-950/80 border border-slate-700/60 rounded p-2.5">
-                    <div className="flex items-center gap-1.5 text-sky-400 font-bold text-[11px] mb-1">
-                      <Key className="w-3.5 h-3.5" />
-                      <span>ANON KEY (PUBLIC CLIENT)</span>
-                    </div>
-                    <p className="text-[10px] text-slate-400 leading-relaxed">
-                      Set <code className="text-sky-300">SUPABASE_ANON_KEY</code> if using public API keys. When using anon keys, ensure you run the SQL migration schema so public read/write RLS policies are enabled for matches and profiles.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="pt-2 flex items-center justify-between">
-                  <span className="text-[10px] text-slate-500">Need table definitions in Supabase?</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      fetchSqlSchema();
-                      setShowSqlModal(true);
-                    }}
-                    className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-400 border border-amber-500/40 text-[11px] font-mono flex items-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <FileText className="w-3.5 h-3.5" />
-                    <span>VIEW SUPABASE SQL SCHEMA</span>
-                  </button>
-                </div>
-              </div>
-            </div>
           </div>
         )}
       </main>
 
-      {/* SQL Migration Modal */}
-      {showSqlModal && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-amber-500/50 rounded-xl max-w-2xl w-full p-5 shadow-2xl flex flex-col max-h-[85vh]">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-              <div className="flex items-center gap-2">
-                <Server className="w-4 h-4 text-amber-400" />
-                <h3 className="font-mono font-bold text-white text-sm uppercase">
-                  SUPABASE POSTGRESQL TABLE SCHEMA
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowSqlModal(false)}
-                className="text-slate-400 hover:text-white font-mono text-sm px-2 py-1"
-              >
-                ✕
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-400 font-mono my-3">
-              Copy and execute this script inside your <strong>Supabase Dashboard &gt; SQL Editor</strong> to create all tables and RLS policies for player persistence:
-            </p>
-
-            <div className="relative flex-1 min-h-0 bg-slate-950 border border-slate-800 rounded p-3 overflow-auto">
-              <pre className="text-[11px] font-mono text-emerald-400 whitespace-pre-wrap">
-                {sqlSchema || 'Loading SQL schema...'}
-              </pre>
-            </div>
-
-            <div className="flex items-center justify-between pt-3 border-t border-slate-800 mt-3">
-              <span className="text-[10px] text-slate-500 font-mono">
-                Tables: player_profiles, tournament_leaderboards
-              </span>
-              <button
-                onClick={() => {
-                  if (sqlSchema) {
-                    navigator.clipboard.writeText(sqlSchema);
-                    setCopiedSchema(true);
-                    setTimeout(() => setCopiedSchema(false), 2000);
-                  }
-                }}
-                className="px-4 py-2 rounded bg-amber-500 hover:bg-amber-400 text-black font-mono font-bold text-xs flex items-center gap-2 cursor-pointer shadow-lg"
-              >
-                {copiedSchema ? <CheckCircle2 className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                <span>{copiedSchema ? 'COPIED TO CLIPBOARD' : 'COPY SQL SCRIPT'}</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Military Footer Telemetry */}
       <footer className="relative z-20 px-4 sm:px-8 py-3 border-t border-slate-900 bg-slate-950/80 flex flex-wrap items-center justify-between text-[10px] font-mono text-slate-500">
-        <div>KILLZONE ZERO // BUILD 2.4.0 TACTICAL ENGINE</div>
+        <div>OMEGA KILLZONE ZERO // SINGLE-PLAYER MVP • ASYNC LEADERBOARD SYNC</div>
         <div className="flex items-center gap-4">
-          <span>SERVER TICK: 25HZ</span>
-          <span>LATENCY: &lt;15MS</span>
+          <span>SOLO ENGINE: 60FPS</span>
+          <span>VERCEL + SUPABASE READY</span>
           <span className="text-amber-400 font-bold">CREDITS: 🪙 {playerCoins}</span>
         </div>
       </footer>

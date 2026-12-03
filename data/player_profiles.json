@@ -1,0 +1,32 @@
+{
+  "healthcheckbot": {
+    "callsign": "HealthCheckBot",
+    "tokens": 500,
+    "kills": 0,
+    "deaths": 0,
+    "wins": 0,
+    "matches": 0,
+    "highScore": 0,
+    "unlockedItems": [
+      "frag_grenade"
+    ],
+    "equippedHero": "assault",
+    "teleportCharges": 5,
+    "updatedAt": 1789065699911
+  },
+  "healthcheckbot2": {
+    "callsign": "HealthCheckBot2",
+    "tokens": 500,
+    "kills": 0,
+    "deaths": 0,
+    "wins": 0,
+    "matches": 0,
+    "highScore": 0,
+    "unlockedItems": [
+      "frag_grenade"
+    ],
+    "equippedHero": "assault",
+    "teleportCharges": 5,
+    "updatedAt": 1789065702830
+  }
+}

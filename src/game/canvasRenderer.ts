@@ -605,9 +605,9 @@ export class CanvasRenderer {
       const bob = Math.sin(now * 0.005 + p.x) * 3;
       const y = p.y + bob;
 
-      // Glow halo
+      // Compact, non-intrusive glow halo
       ctx.beginPath();
-      ctx.arc(p.x, y, 22, 0, Math.PI * 2);
+      ctx.arc(p.x, y, 15, 0, Math.PI * 2);
       let glowColor = 'rgba(56, 189, 248, 0.2)';
       let mainColor = '#38bdf8';
       let iconText = 'A';
@@ -645,18 +645,18 @@ export class CanvasRenderer {
       ctx.fillStyle = glowColor;
       ctx.fill();
 
-      // Crate box
-      ctx.fillStyle = '#1e293b';
+      // Compact tactical token crate
+      ctx.fillStyle = '#0f172a';
       ctx.strokeStyle = mainColor;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(p.x - 14, y - 14, 28, 28, 6);
+      ctx.roundRect(p.x - 10, y - 10, 20, 20, 4);
       ctx.fill();
       ctx.stroke();
 
-      // Icon
+      // Scaled icon
       ctx.fillStyle = mainColor;
-      ctx.font = 'bold 13px monospace';
+      ctx.font = 'bold 10px monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(iconText, p.x, y);

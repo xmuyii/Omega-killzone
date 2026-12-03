@@ -535,3 +535,19 @@ export interface ServerRoomInfo {
   sectorMmoInfo?: SectorMmoInfo;
 }
 
+export interface PlayerProfile {
+  id?: string;
+  callsign: string;
+  tokens: number;
+  kills: number;
+  deaths: number;
+  wins: number;
+  matches: number;
+  highScore?: number;
+  unlockedItems?: string[];
+  equippedHero?: HeroId;
+  teleportCharges?: number;
+  updatedAt?: number;
+  hasPasscode?: boolean;
+}
+
