@@ -23,11 +23,16 @@ import {
   Database,
   Swords,
   MapPin,
+  BookOpen,
 } from 'lucide-react';
 import { sounds } from '../game/audio';
 import { requestLandscapeMode } from '../utils/orientation';
 import { CharacterAvatar } from './CharacterAvatar';
 import { INITIAL_LEADERBOARD_DATA } from '../game/leaderboardData';
+import { ControlsConfig } from '../game/controlsConfig';
+import { ControlCalibrationPanel } from './ControlCalibrationPanel';
+
+export type MenuView = 'home' | 'missions' | 'characters' | 'leaderboards' | 'settings';
 
 interface MilitaryMainMenuProps {
   playerName: string;
@@ -44,6 +49,10 @@ interface MilitaryMainMenuProps {
   isAuthenticated?: boolean;
   leaderboardData: LeaderboardData;
   playerCoins: number;
+  controlsConfig: ControlsConfig;
+  onChangeControlsConfig: (next: ControlsConfig) => void;
+  onOpenOnboarding: () => void;
+  externalViewRequest?: { view: MenuView; nonce: number } | null;
 }
 
 const SOLO_MISSION_PRESETS: Array<{
@@ -108,8 +117,12 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
   isAuthenticated = false,
   leaderboardData,
   playerCoins,
+  controlsConfig,
+  onChangeControlsConfig,
+  onOpenOnboarding,
+  externalViewRequest,
 }) => {
-  const [activeView, setActiveView] = useState<'home' | 'missions' | 'characters' | 'leaderboards' | 'settings'>('home');
+  const [activeView, setActiveView] = useState<MenuView>('home');
   const [leaderboardTab, setLeaderboardTab] = useState<LeaderboardTab>('thisWeek');
   const safeLeaderboardData = leaderboardData || INITIAL_LEADERBOARD_DATA;
   const [selectedMap, setSelectedMap] = useState<MapId>('cyber-complex');
@@ -123,6 +136,12 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
   useEffect(() => {
     setEditingName(playerName);
   }, [playerName]);
+
+  useEffect(() => {
+    if (externalViewRequest?.view) {
+      setActiveView(externalViewRequest.view);
+    }
+  }, [externalViewRequest]);
 
   const handleSaveName = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -143,7 +162,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
   const currentHero = HERO_DEFINITIONS[selectedHeroId] || HERO_DEFINITIONS.assault;
 
   return (
-    <div className="relative w-full h-full min-h-screen bg-[#050811] text-slate-100 flex flex-col justify-between select-none overflow-x-hidden font-mono">
+    <div className="relative w-full min-h-screen bg-[#050811] text-slate-100 flex flex-col justify-between select-none overflow-x-hidden font-mono">
       {/* Tactical Background Grid & Military Radar Scanlines */}
       <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_20%,rgba(15,23,42,0.8),#050811_85%)] pointer-events-none" />
       <div
@@ -156,56 +175,93 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
       <div className="absolute top-0 left-0 right-0 h-[2px] bg-gradient-to-r from-transparent via-amber-500/40 to-transparent" />
 
       {/* Top Military Command Navigation Bar */}
-      <header className="relative z-20 px-4 sm:px-8 py-4 border-b border-slate-800/80 bg-slate-950/60 backdrop-blur-md flex flex-wrap items-center justify-between gap-4">
-        {/* Left: Branding & Status */}
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded bg-amber-500/10 border border-amber-500/50 flex items-center justify-center text-amber-400 shadow-[0_0_15px_rgba(245,158,11,0.2)]">
-            <Crosshair className="w-5 h-5 animate-pulse" />
+      <header className="relative z-20 px-3 sm:px-8 py-3 sm:py-4 border-b border-slate-800/80 bg-slate-950/75 backdrop-blur-md flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
+          {/* Left: Branding & Status */}
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <div className="w-9 h-9 rounded bg-amber-500/10 border border-amber-500/50 flex items-center justify-center text-amber-400 shadow-[0_0_15px_rgba(245,158,11,0.2)] shrink-0">
+              <Crosshair className="w-5 h-5 animate-pulse" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-sm sm:text-lg font-black tracking-wider uppercase text-white font-mono truncate">
+                  KILLZONE ZERO
+                </span>
+                <span className="px-1.5 py-0.2 text-[9px] font-bold bg-amber-500 text-black rounded font-mono shrink-0">
+                  DEFCON 1
+                </span>
+              </div>
+              <div className="text-[10px] text-slate-500 font-mono tracking-wider uppercase truncate">
+                SOLO ARENA • ASYNC LEADERBOARD
+              </div>
+            </div>
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-base sm:text-lg font-black tracking-wider uppercase text-white font-mono">
-                KILLZONE ZERO
-              </span>
-              <span className="px-1.5 py-0.2 text-[9px] font-bold bg-amber-500 text-black rounded font-mono">
-                DEFCON 1
-              </span>
-            </div>
-            <div className="text-[10px] text-slate-500 font-mono tracking-widest uppercase">
-              TACTICAL COMBAT NETWORK // SECURE TERMINAL
-            </div>
+
+          {/* Right Quick Actions (Mobile & Tablet keep right cluster accessible at top) */}
+          <div className="flex xl:hidden items-center gap-2 shrink-0">
+            <button
+              onClick={onOpenOnboarding}
+              className="min-h-[40px] px-2.5 rounded border border-sky-500/40 bg-sky-950/50 text-sky-300 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              title="How to Play"
+            >
+              <BookOpen className="w-4 h-4" />
+              <span className="hidden sm:inline">GUIDE</span>
+            </button>
+            <button
+              onClick={() => setActiveView('settings')}
+              className={`min-h-[40px] min-w-[40px] rounded border flex items-center justify-center transition-all cursor-pointer ${
+                activeView === 'settings'
+                  ? 'bg-slate-800 border-amber-500 text-amber-400'
+                  : 'bg-slate-900 border-slate-700 text-slate-300'
+              }`}
+              title="Settings & Control Calibration"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+            <button
+              onClick={onOpenAuthModal}
+              className={`min-h-[40px] px-2.5 rounded border flex items-center gap-1.5 text-[11px] font-bold cursor-pointer ${
+                isAuthenticated
+                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
+                  : 'bg-slate-900 border-sky-500/40 text-sky-300'
+              }`}
+              title="Operative Callsign & PIN"
+            >
+              <Shield className="w-3.5 h-3.5" />
+              <span className="max-w-[76px] truncate">{playerName}</span>
+            </button>
           </div>
         </div>
 
-        {/* Center: Navigation Buttons */}
-        <nav className="flex items-center gap-1 sm:gap-2">
+        {/* Center: Navigation Buttons (Horizontal scroll/wrap cleanly on mobile) */}
+        <nav className="flex items-center gap-1.5 overflow-x-auto pb-1 xl:pb-0">
           <button
             onClick={() => setActiveView('home')}
-            className={`px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase transition-all cursor-pointer ${
+            className={`min-h-[40px] px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase transition-all cursor-pointer shrink-0 ${
               activeView === 'home'
                 ? 'bg-amber-500 text-black border border-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.3)]'
-                : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-slate-800/80'
             }`}
           >
-            COMMAND CENTER
+            HOME
           </button>
           <button
             onClick={() => setActiveView('missions')}
-            className={`px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`min-h-[40px] px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
               activeView === 'missions'
                 ? 'bg-amber-500 text-black border border-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.3)]'
-                : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-slate-800/80'
             }`}
           >
             <Swords className="w-3.5 h-3.5" />
-            <span>SOLO MISSIONS</span>
+            <span>MISSIONS</span>
           </button>
           <button
             onClick={() => setActiveView('characters')}
-            className={`px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`min-h-[40px] px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
               activeView === 'characters'
                 ? 'bg-amber-500 text-black border border-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.3)]'
-                : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-slate-800/80'
             }`}
           >
             <Users className="w-3.5 h-3.5" />
@@ -213,27 +269,46 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
           </button>
           <button
             onClick={() => setActiveView('leaderboards')}
-            className={`px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`min-h-[40px] px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase transition-all cursor-pointer flex items-center gap-1.5 shrink-0 ${
               activeView === 'leaderboards'
                 ? 'bg-amber-500 text-black border border-amber-400 shadow-[0_0_12px_rgba(245,158,11,0.3)]'
-                : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-transparent'
+                : 'text-slate-400 hover:text-white hover:bg-slate-900 border border-slate-800/80'
             }`}
           >
             <Trophy className={`w-3.5 h-3.5 ${activeView === 'leaderboards' ? 'text-black' : 'text-amber-400'}`} />
-            <span>LEADERBOARDS</span>
+            <span>RANKS</span>
           </button>
           <button
             onClick={onOpenShop}
-            className="px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase text-emerald-400 hover:text-emerald-300 hover:bg-slate-900 border border-transparent transition-all cursor-pointer flex items-center gap-1.5"
+            className="min-h-[40px] px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase text-emerald-400 hover:text-emerald-300 hover:bg-slate-900 border border-slate-800/80 transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
           >
             <ShoppingBag className="w-3.5 h-3.5 text-emerald-400" />
-            <span>ITEM SHOP</span>
+            <span>SHOP</span>
+          </button>
+          <button
+            onClick={() => setActiveView('settings')}
+            className={`min-h-[40px] px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase transition-all cursor-pointer flex xl:hidden items-center gap-1.5 shrink-0 ${
+              activeView === 'settings'
+                ? 'bg-amber-500 text-black border border-amber-400'
+                : 'text-sky-300 hover:text-white hover:bg-slate-900 border border-slate-800/80'
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span>CONTROLS</span>
           </button>
         </nav>
 
-        {/* Right: Player Callsign & Settings */}
-        <div className="flex items-center gap-3">
-          {/* Fullscreen / Landscape Lock Button */}
+        {/* Right: Desktop Player Callsign, Guide & Settings */}
+        <div className="hidden xl:flex items-center gap-2.5 shrink-0">
+          <button
+            onClick={onOpenOnboarding}
+            className="px-3 py-1.5 rounded bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 border border-sky-500/30 text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer"
+            title="View New Player Field Guide"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            <span>HOW TO PLAY</span>
+          </button>
+
           <button
             onClick={() => requestLandscapeMode()}
             className="p-2 rounded border bg-slate-900 border-slate-700 text-slate-400 hover:text-amber-400 hover:border-amber-500/50 transition-all cursor-pointer shadow-lg"
@@ -248,19 +323,20 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
             title="View Last Week's Tournament Champions"
           >
             <Award className="w-3.5 h-3.5" />
-            <span className="hidden md:inline">LAST WEEK'S CHAMPIONS</span>
+            <span>CHAMPIONS</span>
           </button>
 
           <button
             onClick={() => setActiveView('settings')}
-            className={`p-2 rounded border transition-all cursor-pointer ${
+            className={`px-3 py-1.5 rounded border text-xs font-mono font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
               activeView === 'settings'
                 ? 'bg-slate-800 border-amber-500 text-amber-400'
-                : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-white'
+                : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
             }`}
-            title="Settings & Callsign"
+            title="Settings, Callsign & Control Calibration"
           >
             <Settings className="w-4 h-4" />
+            <span>SETTINGS</span>
           </button>
 
           <button
@@ -556,7 +632,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
 
         {/* VIEW 2: SOLO MISSIONS CONFIGURATOR */}
         {activeView === 'missions' && (
-          <div className="bg-[#080d19] border border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl flex flex-col max-h-[82vh] overflow-y-auto space-y-5">
+          <div className="bg-[#080d19] border border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl flex flex-col md:max-h-[82vh] md:overflow-y-auto space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-800">
               <div>
                 <div className="text-[10px] uppercase font-mono text-amber-400 font-bold">
@@ -795,7 +871,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
 
         {/* VIEW 4: DEDICATED LEADERBOARDS SECTION */}
         {activeView === 'leaderboards' && (
-          <div className="max-w-5xl mx-auto w-full bg-[#080d19] border border-slate-800 rounded-xl p-5 sm:p-6 shadow-2xl flex flex-col max-h-[82vh]">
+          <div className="max-w-5xl mx-auto w-full bg-[#080d19] border border-slate-800 rounded-xl p-4 sm:p-6 shadow-2xl flex flex-col md:max-h-[82vh]">
             {/* Leaderboards Header */}
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-4 border-b border-slate-800">
               <div className="flex items-center gap-3">
@@ -969,10 +1045,10 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
           </div>
         )}
 
-        {/* VIEW 5: SETTINGS & CHANGE GAME NAME */}
+        {/* VIEW 5: SETTINGS, CALLSIGN & CONTROL CALIBRATION */}
         {activeView === 'settings' && (
-          <div className="max-w-xl mx-auto w-full bg-[#080d19] border border-slate-800 rounded-xl p-6 shadow-2xl">
-            <div className="flex items-center justify-between pb-4 mb-6 border-b border-slate-800">
+          <div className="max-w-2xl mx-auto w-full bg-[#080d19] border border-slate-800 rounded-xl p-4 sm:p-6 shadow-2xl space-y-6">
+            <div className="flex items-center justify-between pb-4 border-b border-slate-800">
               <div>
                 <div className="text-[10px] uppercase font-mono text-amber-400 font-bold">
                   OPERATIONAL PARAMETERS
@@ -983,14 +1059,14 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
               </div>
               <button
                 onClick={() => setActiveView('home')}
-                className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-xs uppercase cursor-pointer"
+                className="min-h-[40px] px-3.5 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 font-mono text-xs uppercase cursor-pointer"
               >
                 RETURN
               </button>
             </div>
 
             {/* Guest Display Name / Operative Account */}
-            <form onSubmit={handleSaveName} className="mb-6">
+            <form onSubmit={handleSaveName}>
               <label className="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">
                 {isAuthenticated ? 'SIGNED-IN OPERATIVE CALLSIGN' : 'GUEST DISPLAY CALLSIGN (UNRANKED)'}
               </label>
@@ -999,7 +1075,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                   ? 'You are signed in with a PIN-protected callsign. Open Operative Account to switch or sign out.'
                   : 'Play as a Guest anytime, or open Operative Account in the header to set a Callsign + PIN for Leaderboard ranking.'}
               </p>
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   type="text"
                   value={editingName}
@@ -1007,13 +1083,13 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                   maxLength={16}
                   disabled={isAuthenticated}
                   placeholder="Enter guest callsign..."
-                  className="flex-1 bg-slate-900 border border-slate-700 focus:border-amber-400 px-3.5 py-2.5 rounded text-sm font-mono text-white outline-none disabled:opacity-60"
+                  className="flex-1 bg-slate-900 border border-slate-700 focus:border-amber-400 px-3.5 py-2.5 rounded text-sm font-mono text-white outline-none disabled:opacity-60 min-h-[44px]"
                 />
                 {isAuthenticated && onOpenAuthModal ? (
                   <button
                     type="button"
                     onClick={onOpenAuthModal}
-                    className="px-4 py-2.5 rounded bg-sky-500 hover:bg-sky-400 text-black font-black uppercase font-mono text-xs flex items-center gap-1.5 transition-all cursor-pointer"
+                    className="min-h-[44px] px-4 py-2.5 rounded bg-sky-500 hover:bg-sky-400 text-black font-black uppercase font-mono text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer"
                   >
                     <Shield className="w-3.5 h-3.5" />
                     <span>ACCOUNT</span>
@@ -1021,7 +1097,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                 ) : (
                   <button
                     type="submit"
-                    className="px-4 py-2.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-black uppercase font-mono text-xs flex items-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(245,158,11,0.3)]"
+                    className="min-h-[44px] px-4 py-2.5 rounded bg-amber-500 hover:bg-amber-400 text-black font-black uppercase font-mono text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-[0_0_12px_rgba(245,158,11,0.3)]"
                   >
                     <Check className="w-3.5 h-3.5" />
                     <span>SAVE NAME</span>
@@ -1036,28 +1112,57 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
               )}
             </form>
 
-            {/* Audio Toggle */}
-            <div className="border-t border-slate-800 pt-4 flex items-center justify-between">
-              <div>
-                <div className="text-xs font-bold text-slate-300 font-mono uppercase">
-                  MASTER AUDIO SYNTHESIZER
+            {/* Audio Toggle & Field Guide Replay */}
+            <div className="border-t border-slate-800 pt-4 space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs font-bold text-slate-300 font-mono uppercase">
+                    MASTER AUDIO SYNTHESIZER
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono">
+                    Synthesized combat SFX and tactical audio cues
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-500 font-mono">
-                  Synthesized combat SFX and tactical audio cues
-                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const muted = sounds.toggleMute();
+                    setSoundMuted(muted);
+                  }}
+                  className={`min-h-[44px] min-w-[44px] p-2.5 rounded border flex items-center justify-center transition-colors cursor-pointer ${
+                    soundMuted
+                      ? 'bg-rose-950/40 border-rose-600 text-rose-400'
+                      : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+                  }`}
+                >
+                  {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
               </div>
-              <button
-                onClick={() => setSoundMuted(!soundMuted)}
-                className={`p-2 rounded border transition-colors cursor-pointer ${
-                  soundMuted
-                    ? 'bg-rose-950/40 border-rose-600 text-rose-400'
-                    : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
-                }`}
-              >
-                {soundMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-              </button>
+
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <div>
+                  <div className="text-xs font-bold text-slate-300 font-mono uppercase">
+                    NEW PLAYER FIELD GUIDE
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono">
+                    Review movement, auto-fire cones, abilities &amp; ranked PIN rules
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenOnboarding}
+                  className="min-h-[44px] px-3.5 rounded border border-sky-500/40 bg-sky-950/40 hover:bg-sky-900/50 text-sky-300 font-mono font-bold text-xs uppercase flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  <span>OPEN GUIDE</span>
+                </button>
+              </div>
             </div>
 
+            {/* Interactive Touch & Stick Calibration */}
+            <div className="border-t border-slate-800 pt-5">
+              <ControlCalibrationPanel config={controlsConfig} onChange={onChangeControlsConfig} />
+            </div>
           </div>
         )}
       </main>

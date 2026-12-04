@@ -103,6 +103,8 @@ interface TacticalHUDProps {
   isFreeCam?: boolean;
   onToggleFreeCam?: () => void;
   onReturnToMenu?: () => void;
+  onOpenCalibration?: () => void;
+  onOpenHowToPlay?: () => void;
 }
 
 export const TacticalHUD: React.FC<TacticalHUDProps> = ({
@@ -149,6 +151,8 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
   isFreeCam = false,
   onToggleFreeCam,
   onReturnToMenu,
+  onOpenCalibration,
+  onOpenHowToPlay,
 }) => {
   const [copied, setCopied] = React.useState(false);
   const [showSectorDetails, setShowSectorDetails] = useState<boolean>(false);
@@ -334,33 +338,33 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
       )}
 
       {/* Immersive UI Header */}
-      <header className="relative z-20 flex justify-between items-start p-3 sm:p-5 pl-52 sm:pl-64 bg-gradient-to-b from-black/90 via-black/50 to-transparent">
+      <header className="relative z-20 flex justify-between items-center gap-2 px-2.5 py-2 md:p-5 pl-24 md:pl-60 bg-gradient-to-b from-black/90 via-black/55 to-transparent">
         {/* Left Side: Operator Info & Squad Score */}
-        <div className="flex flex-wrap items-center gap-2 sm:gap-3 pointer-events-auto">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-3 pointer-events-auto min-w-0">
           {/* Operator Card */}
           <button
             onClick={onOpenHeroSelect}
-            className="bg-slate-900/80 border border-slate-700 p-2 sm:p-2.5 rounded flex items-center gap-2.5 backdrop-blur-md hover:border-slate-500 hover:bg-slate-900 transition-all text-left group shadow-lg cursor-pointer"
+            className="bg-slate-900/85 border border-slate-700 px-2 py-1.5 md:p-2.5 rounded-lg flex items-center gap-2 backdrop-blur-md hover:border-slate-500 hover:bg-slate-900 transition-all text-left group shadow-lg cursor-pointer min-h-[38px]"
             title="Click or press H to change Operator"
           >
             <div
-              className="w-9 h-9 sm:w-11 sm:h-11 rounded flex items-center justify-center font-black text-black text-base sm:text-lg shadow-[0_0_15px_rgba(245,158,11,0.5)] transition-transform group-hover:scale-105"
+              className="w-7 h-7 md:w-10 md:h-10 rounded flex items-center justify-center font-black text-black text-xs md:text-base shadow-[0_0_12px_rgba(245,158,11,0.4)] transition-transform group-hover:scale-105 shrink-0"
               style={{ backgroundColor: hero.color }}
             >
               {hero.name.charAt(0)}
             </div>
-            <div>
+            <div className="hidden sm:block">
               <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold flex items-center gap-1.5">
                 <span>Operator</span>
-                <span className="text-amber-400 group-hover:underline text-[9px] font-mono">[H]</span>
+                <span className="text-amber-400 group-hover:underline text-[9px] font-mono hidden md:inline">[H]</span>
               </div>
-              <div className="text-sm sm:text-base font-black tracking-tight italic text-slate-100 uppercase truncate max-w-[100px] sm:max-w-[140px]">
+              <div className="text-xs md:text-base font-black tracking-tight italic text-slate-100 uppercase truncate max-w-[90px] md:max-w-[140px]">
                 {player?.name || 'GHOST_X'}
               </div>
             </div>
           </button>
 
-          {/* Quick Operative Switcher (1: Sniper, 2: Shotgun, 3: Assault, 4: Marksman) */}
+          {/* Quick Operative Switcher (Desktop only) */}
           <div className="hidden lg:flex items-center gap-1 bg-slate-900/80 border border-slate-700 p-1.5 rounded backdrop-blur-md shadow-lg pointer-events-auto">
             <span className="text-[9px] uppercase tracking-widest text-slate-400 font-bold px-1 flex items-center gap-1">
               <Swords className="w-3 h-3 text-amber-400" />
@@ -395,17 +399,17 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
           </div>
 
           {/* Squad / Player Score */}
-          <div className="bg-slate-900/80 border border-slate-700 px-3 py-1.5 rounded flex flex-col justify-center backdrop-blur-md shadow-lg">
-            <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold">
+          <div className="bg-slate-900/85 border border-slate-700 px-2.5 py-1 md:px-3 md:py-1.5 rounded-lg flex flex-col justify-center backdrop-blur-md shadow-lg min-h-[38px]">
+            <div className="text-[8px] md:text-[9px] uppercase tracking-widest text-slate-500 font-bold leading-none">
               Score
             </div>
-            <div className="text-base sm:text-lg font-mono font-bold text-amber-500">
+            <div className="text-sm md:text-lg font-mono font-bold text-amber-500 tabular-nums leading-tight">
               {(player?.score || 0).toLocaleString()}
             </div>
           </div>
 
-          {/* Locked Game Mode Badge & TDM Scores (Modes locked during match) */}
-          <div className="bg-slate-900/80 border border-slate-700 px-2.5 py-1.5 rounded flex items-center gap-2 backdrop-blur-md shadow-lg">
+          {/* Locked Game Mode Badge & TDM Scores */}
+          <div className="hidden md:flex bg-slate-900/80 border border-slate-700 px-2.5 py-1.5 rounded items-center gap-2 backdrop-blur-md shadow-lg">
             <div
               className="text-[10px] font-mono font-bold uppercase px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-200 flex items-center gap-1.5"
               title="Game mode is locked during active match"
@@ -435,9 +439,18 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             )}
           </div>
 
+          {/* Compact TDM Score pill for Mobile */}
+          {gameMode === 'tdm' && teamScores && (
+            <div className="flex md:hidden items-center gap-1 bg-slate-900/85 border border-slate-700 px-2 py-1 rounded-lg text-[10px] font-mono font-bold min-h-[38px]">
+              <span className="text-sky-400">{teamScores.alpha}</span>
+              <span className="text-slate-500">:</span>
+              <span className="text-rose-400">{teamScores.bravo}</span>
+            </div>
+          )}
+
           {/* Active Killstreak Badge */}
           {(player?.killStreak || 0) >= 2 && (
-            <div className="bg-gradient-to-r from-amber-950/90 to-red-950/90 border border-amber-500 px-3 py-1.5 rounded-lg flex items-center gap-2 backdrop-blur-md shadow-[0_0_20px_rgba(245,158,11,0.6)] animate-pulse">
+            <div className="hidden sm:flex bg-gradient-to-r from-amber-950/90 to-red-950/90 border border-amber-500 px-3 py-1.5 rounded-lg items-center gap-2 backdrop-blur-md shadow-[0_0_20px_rgba(245,158,11,0.6)] animate-pulse">
               <Flame className="w-4 h-4 text-amber-400 animate-bounce" />
               <div className="flex flex-col leading-none">
                 <span className="text-[8px] uppercase tracking-widest text-amber-400 font-black">ACTIVE STREAK</span>
@@ -448,10 +461,10 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             </div>
           )}
 
-          {/* Solo Arena vs Training Indicator */}
+          {/* Solo Arena vs Training Indicator (Desktop only) */}
           {gameMode === 'training' ? (
             <div
-              className="px-2.5 py-1.5 rounded border border-emerald-500/60 bg-emerald-950/70 text-emerald-300 text-[10px] font-mono font-bold flex items-center gap-1.5 backdrop-blur-md shadow-lg"
+              className="hidden xl:flex px-2.5 py-1.5 rounded border border-emerald-500/60 bg-emerald-950/70 text-emerald-300 text-[10px] font-mono font-bold items-center gap-1.5 backdrop-blur-md shadow-lg"
               title="Training Simulation: Practice bots deployed for combat drills"
             >
               <Bot className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
@@ -459,7 +472,7 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             </div>
           ) : (
             <div
-              className="px-2.5 py-1.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 text-[10px] font-mono font-bold flex items-center gap-1.5 backdrop-blur-md shadow-lg"
+              className="hidden xl:flex px-2.5 py-1.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 text-[10px] font-mono font-bold items-center gap-1.5 backdrop-blur-md shadow-lg"
               title="Solo Arena vs AI Squads — Score syncs to leaderboard at match end"
             >
               <Swords className="w-3.5 h-3.5 text-amber-400" />
@@ -627,11 +640,11 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
         </div>
 
         {/* Right Side: Online Players / Roster, Shop, Latency, Audio Toggle */}
-        <div className="flex items-center gap-2 sm:gap-3 pointer-events-auto">
-          {/* Arena Roster [TAB] */}
+        <div className="flex items-center gap-1.5 md:gap-3 pointer-events-auto shrink-0">
+          {/* Arena Roster [TAB] (Desktop) */}
           <button
             onClick={onOpenScoreboard}
-            className="bg-slate-900/80 hover:bg-slate-800 border border-sky-500/40 hover:border-sky-400 px-3 py-1.5 rounded-lg flex items-center gap-2 backdrop-blur-md text-slate-200 transition-all cursor-pointer shadow-lg group"
+            className="hidden md:flex bg-slate-900/80 hover:bg-slate-800 border border-sky-500/40 hover:border-sky-400 px-3 py-1.5 rounded-lg items-center gap-2 backdrop-blur-md text-slate-200 transition-all cursor-pointer shadow-lg group"
             title="View Arena Roster & Scoreboard [TAB]"
           >
             <Users className="w-4 h-4 text-sky-400 group-hover:scale-110 transition-transform" />
@@ -648,22 +661,22 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
 
           {/* Match Timer & Finish/Sync Run Button */}
           {typeof matchTimeRemaining === 'number' && (
-            <div className="bg-slate-900/85 border border-slate-700 px-3 py-1.5 rounded-lg flex items-center gap-2.5 backdrop-blur-md shadow-lg">
+            <div className="bg-slate-900/85 border border-slate-700 px-2 md:px-3 py-1 md:py-1.5 rounded-lg flex items-center gap-1.5 md:gap-2.5 backdrop-blur-md shadow-lg min-h-[38px]">
               <div className="text-right">
-                <div className="text-[8px] uppercase tracking-widest text-slate-400 font-bold">
-                  Run Timer
+                <div className="text-[7px] md:text-[8px] uppercase tracking-widest text-slate-400 font-bold leading-none">
+                  Time
                 </div>
-                <div className="text-sm font-mono font-black text-amber-400 tabular-nums">
+                <div className="text-xs md:text-sm font-mono font-black text-amber-400 tabular-nums leading-tight">
                   {Math.floor(matchTimeRemaining / 60)}:{String(matchTimeRemaining % 60).padStart(2, '0')}
                 </div>
               </div>
               {onFinishAndSync && (
                 <button
                   onClick={onFinishAndSync}
-                  className="px-2.5 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500 hover:text-black text-emerald-300 border border-emerald-500/50 text-[10px] font-mono font-bold uppercase transition-colors cursor-pointer"
+                  className="px-2 py-1 rounded bg-emerald-500/20 hover:bg-emerald-500 hover:text-black text-emerald-300 border border-emerald-500/50 text-[10px] font-mono font-bold uppercase transition-colors cursor-pointer"
                   title="End run now and sync your score to the global leaderboard"
                 >
-                  Sync Run
+                  Sync
                 </button>
               )}
             </div>
@@ -672,24 +685,24 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
           {/* Tactical SAT (Situational Awareness Terminal) & Quick Pause Button */}
           <button
             onClick={() => setIsSatOpen(true)}
-            className="bg-sky-950/80 hover:bg-sky-900 border border-sky-500/60 hover:border-sky-400 px-2.5 sm:px-3 py-1.5 rounded-lg flex items-center gap-1.5 backdrop-blur-md text-sky-200 transition-all cursor-pointer shadow-[0_0_15px_rgba(56,189,248,0.25)] group"
-            title="Open Tactical SAT // Situational Awareness Terminal & Pause [ESC / P]"
+            className="bg-sky-950/85 hover:bg-sky-900 border border-sky-500/60 hover:border-sky-400 px-2.5 md:px-3 py-1.5 rounded-lg flex items-center gap-1.5 backdrop-blur-md text-sky-200 transition-all cursor-pointer shadow-[0_0_15px_rgba(56,189,248,0.25)] group min-h-[38px]"
+            title="Open Tactical SAT // Menu, Controls, Shop & Pause [ESC / P]"
           >
             <Radio className="w-3.5 h-3.5 text-sky-400 group-hover:animate-pulse" />
-            <span className="font-mono font-black text-white text-xs tracking-wider">SAT</span>
+            <span className="font-mono font-black text-white text-xs tracking-wider">MENU</span>
             {!streamlinedHud && (
-              <span className="font-mono text-amber-300 text-xs font-bold border-l border-sky-500/40 pl-1.5 flex items-center gap-1">
+              <span className="hidden md:flex font-mono text-amber-300 text-xs font-bold border-l border-sky-500/40 pl-1.5 items-center gap-1">
                 <Coins className="w-3 h-3 text-amber-400" />
                 {playerCoins.toLocaleString()}
               </span>
             )}
           </button>
 
-          {/* Quick Armory Shop Shortcut (Hidden in Streamlined HUD to maximize aiming inputs) */}
+          {/* Quick Armory Shop Shortcut (Desktop) */}
           {!streamlinedHud && onOpenShop && (
             <button
               onClick={onOpenShop}
-              className="bg-slate-900/80 hover:bg-slate-800 border border-amber-500/40 px-2 sm:px-2.5 py-1.5 rounded-lg flex items-center gap-1 backdrop-blur-md text-slate-200 transition-all cursor-pointer shadow-lg hover:border-amber-400 group hidden sm:flex"
+              className="hidden md:flex bg-slate-900/80 hover:bg-slate-800 border border-amber-500/40 px-2.5 py-1.5 rounded-lg items-center gap-1 backdrop-blur-md text-slate-200 transition-all cursor-pointer shadow-lg hover:border-amber-400 group"
               title="Open Armory Shop & Loadouts"
             >
               <ShoppingBag className="w-3.5 h-3.5 text-amber-400 group-hover:scale-110 transition-transform" />
@@ -697,11 +710,11 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             </button>
           )}
 
-          {/* Leaderboard Shortcut */}
+          {/* Leaderboard Shortcut (Desktop) */}
           {onOpenLeaderboard && (
             <button
               onClick={onOpenLeaderboard}
-              className="hidden md:flex bg-slate-900/80 hover:bg-slate-800 border border-slate-700 hover:border-amber-400 px-2.5 py-1.5 rounded-lg items-center gap-1.5 backdrop-blur-md text-amber-300 font-mono text-[10px] font-bold uppercase cursor-pointer shadow-lg transition-colors"
+              className="hidden lg:flex bg-slate-900/80 hover:bg-slate-800 border border-slate-700 hover:border-amber-400 px-2.5 py-1.5 rounded-lg items-center gap-1.5 backdrop-blur-md text-amber-300 font-mono text-[10px] font-bold uppercase cursor-pointer shadow-lg transition-colors"
               title="View Async Global Leaderboard"
             >
               <Trophy className="w-3.5 h-3.5 text-amber-400" />
@@ -709,19 +722,19 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             </button>
           )}
 
-          {/* Fullscreen / Landscape Lock Button */}
+          {/* Fullscreen / Landscape Lock Button (Desktop) */}
           <button
             onClick={() => requestLandscapeMode()}
-            className="bg-slate-900/80 hover:bg-slate-800 border border-slate-700 p-2 rounded backdrop-blur-md text-slate-400 hover:text-amber-400 transition-colors shadow-lg cursor-pointer"
+            className="hidden md:flex bg-slate-900/80 hover:bg-slate-800 border border-slate-700 p-2 rounded backdrop-blur-md text-slate-400 hover:text-amber-400 transition-colors shadow-lg cursor-pointer"
             title="Lock / Switch to Landscape Mode"
           >
             <Maximize2 className="w-4 h-4" />
           </button>
 
-          {/* Audio Mute Button */}
+          {/* Audio Mute Button (Desktop) */}
           <button
             onClick={onToggleMute}
-            className="bg-slate-900/80 hover:bg-slate-800 border border-slate-700 p-2 rounded backdrop-blur-md text-slate-400 hover:text-slate-100 transition-colors shadow-lg cursor-pointer"
+            className="hidden md:flex bg-slate-900/80 hover:bg-slate-800 border border-slate-700 p-2 rounded backdrop-blur-md text-slate-400 hover:text-slate-100 transition-colors shadow-lg cursor-pointer"
             title={isMuted ? 'Unmute Audio (M)' : 'Mute Audio (M)'}
           >
             {isMuted ? <VolumeX className="w-4 h-4 text-rose-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
@@ -731,15 +744,58 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
           {onReturnToMenu && (
             <button
               onClick={onReturnToMenu}
-              className="bg-slate-900/80 hover:bg-rose-950/70 border border-slate-700 hover:border-rose-500/60 px-2.5 py-2 rounded text-slate-400 hover:text-rose-300 font-mono text-xs flex items-center gap-1.5 transition-colors shadow-lg cursor-pointer"
+              className="bg-slate-900/85 hover:bg-rose-950/70 border border-slate-700 hover:border-rose-500/60 px-2 md:px-2.5 py-1.5 md:py-2 rounded-lg text-slate-400 hover:text-rose-300 font-mono text-xs flex items-center gap-1.5 transition-colors shadow-lg cursor-pointer min-h-[38px]"
               title="Exit Match & Return to Command Menu"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">EXIT</span>
+              <span className="hidden md:inline">EXIT</span>
             </button>
           )}
         </div>
       </header>
+
+      {/* Slim Mobile Vitals Strip (Keeps HP, Armor, and Ammo clear at top without touching joysticks) */}
+      <div className="flex md:hidden items-center justify-between gap-2 px-3 py-1 bg-slate-950/80 border-b border-slate-800/80 backdrop-blur-md pointer-events-none z-20">
+        <div className="flex items-center gap-2 flex-1 min-w-0">
+          <div className="flex-1 min-w-0">
+            <div className="flex justify-between text-[9px] font-mono text-slate-400 leading-none mb-1">
+              <span>HP</span>
+              <span className="text-emerald-400 font-bold tabular-nums">{Math.round(player?.hp || 0)}</span>
+            </div>
+            <div className="h-1.5 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+              <div
+                className="h-full rounded-full transition-all duration-150"
+                style={{
+                  width: `${hpPercent}%`,
+                  backgroundColor: hpPercent <= 25 ? '#ef4444' : hpPercent <= 50 ? '#f59e0b' : '#10b981',
+                }}
+              />
+            </div>
+          </div>
+
+          {hero.maxArmor > 0 && (
+            <div className="flex-1 min-w-0">
+              <div className="flex justify-between text-[9px] font-mono text-slate-400 leading-none mb-1">
+                <span>AP</span>
+                <span className="text-sky-400 font-bold tabular-nums">{Math.round(player?.armor || 0)}</span>
+              </div>
+              <div className="h-1.5 bg-slate-900 rounded-full overflow-hidden border border-slate-800">
+                <div
+                  className="h-full bg-sky-500 rounded-full transition-all duration-150"
+                  style={{ width: `${armorPercent}%` }}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 bg-slate-900/90 border border-slate-700/80 px-2 py-1 rounded text-[11px] font-mono font-black text-white tabular-nums shrink-0">
+          <span className={player?.isReloading ? 'text-amber-400' : 'text-white'}>
+            {player?.isReloading ? 'RLD' : player?.ammo ?? 0}
+          </span>
+          <span className="text-slate-500">/ {hero.maxAmmo}</span>
+        </div>
+      </div>
 
       {/* Sector 8 High Command Bounty Alert Screen Banner */}
       {bountyAlert && (
@@ -884,8 +940,8 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
         )}
       </div>
 
-      {/* Combat Activity Log (Aside / Left-Bottom) */}
-      <aside className="absolute left-4 sm:left-6 bottom-32 sm:bottom-36 w-64 sm:w-72 flex flex-col gap-1.5 pointer-events-none z-30">
+      {/* Combat Activity Log (Desktop only so touch sticks have clear space) */}
+      <aside className="hidden md:flex absolute left-6 bottom-36 w-72 flex-col gap-1.5 pointer-events-none z-30">
         {(Array.isArray(kills) ? kills : []).slice(0, 3).map((k, i) => (
           <div
             key={k.timestamp + i}
@@ -904,8 +960,8 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
         </div>
       </aside>
 
-      {/* Immersive UI Footer Combat Dashboard */}
-      <footer className="relative z-20 p-4 sm:p-8 flex flex-col sm:flex-row justify-between items-end gap-4 bg-gradient-to-t from-black/95 via-black/60 to-transparent">
+      {/* Desktop Footer Combat Dashboard (Hidden on mobile so TouchControls never collide) */}
+      <footer className="hidden md:flex relative z-20 p-6 md:p-8 flex-row justify-between items-end gap-4 bg-gradient-to-t from-black/95 via-black/60 to-transparent">
         {/* Left: Armor & Health Vitals */}
         <div className="flex flex-col gap-3 w-full sm:w-80 md:w-96 pointer-events-auto">
           {/* Armor Status Bar */}
@@ -1188,6 +1244,8 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
         }}
         onReturnToMenu={onReturnToMenu}
         onFinishAndSync={onFinishAndSync}
+        onOpenCalibration={onOpenCalibration}
+        onOpenHowToPlay={onOpenHowToPlay}
         streamlinedHud={streamlinedHud}
         onToggleStreamlinedHud={handleToggleStreamlinedHud}
       />

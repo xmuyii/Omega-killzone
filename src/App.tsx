@@ -29,13 +29,17 @@ import { KillstreakAnnouncer } from './components/KillstreakAnnouncer';
 import { ShopModal } from './components/ShopModal';
 import { MatchEndVoteModal } from './components/MatchEndVoteModal';
 import { ScoreboardModal } from './components/ScoreboardModal';
-import { MilitaryMainMenu } from './components/MilitaryMainMenu';
+import { MilitaryMainMenu, MenuView } from './components/MilitaryMainMenu';
 import { LastWeekWinnersModal } from './components/LastWeekWinnersModal';
 import { LeaderboardModal } from './components/LeaderboardModal';
 import { OperativeAuthModal } from './components/OperativeAuthModal';
+import { OnboardingModal, ONBOARDING_STORAGE_KEY } from './components/OnboardingModal';
+import { ControlCalibrationPanel } from './components/ControlCalibrationPanel';
+import { ControlsConfig, getControlsConfig, saveControlsConfig } from './game/controlsConfig';
 import { isBotPlayer } from './game/botUtils';
 import { OrientationGuard } from './components/OrientationGuard';
-import { requestLandscapeMode, isTouchDevice, isCurrentlyLandscape } from './utils/orientation';
+import { requestLandscapeMode } from './utils/orientation';
+import { X } from 'lucide-react';
 import {
   INITIAL_LEADERBOARD_DATA,
   getLeaderboardData,
@@ -126,11 +130,24 @@ export default function App() {
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authenticatedCallsign, setAuthenticatedCallsign] = useState<string | null>(null);
 
+  // Controls Calibration & Onboarding
+  const [controlsConfig, setControlsConfig] = useState<ControlsConfig>(() => getControlsConfig());
+  const [isOnboardingOpen, setIsOnboardingOpen] = useState<boolean>(() => {
+    try {
+      return !localStorage.getItem(ONBOARDING_STORAGE_KEY);
+    } catch {
+      return false;
+    }
+  });
+  const [isCalibrationModalOpen, setIsCalibrationModalOpen] = useState<boolean>(false);
+  const [menuViewRequest, setMenuViewRequest] = useState<{ view: MenuView; nonce: number } | null>(null);
+
   // Modals
   const [showDeployModal, setShowDeployModal] = useState<boolean>(false);
   const [showLastWeekWinners, setShowLastWeekWinners] = useState<boolean>(() => {
     try {
-      return !sessionStorage.getItem('be_seen_last_week_v2');
+      const hasCompletedOnboarding = Boolean(localStorage.getItem(ONBOARDING_STORAGE_KEY));
+      return hasCompletedOnboarding && !sessionStorage.getItem('be_seen_last_week_v2');
     } catch {
       return false;
     }
@@ -201,19 +218,18 @@ export default function App() {
     }
   }, [fetchLeaderboard, playerName]);
 
-  // Mobile landscape prompt on touch
+  // Lock document scrolling ONLY during active arena gameplay
   useEffect(() => {
-    const handleFirstTouchLandscape = () => {
-      if (isTouchDevice() && !isCurrentlyLandscape()) {
-        requestLandscapeMode().catch(() => {});
-      }
-    };
-    window.addEventListener('touchstart', handleFirstTouchLandscape, { passive: true });
-    window.addEventListener('click', handleFirstTouchLandscape, { passive: true });
+    const activeArena = hasJoined && !matchSummary;
+    document.body.classList.toggle('in-arena', activeArena);
     return () => {
-      window.removeEventListener('touchstart', handleFirstTouchLandscape);
-      window.removeEventListener('click', handleFirstTouchLandscape);
+      document.body.classList.remove('in-arena');
     };
+  }, [hasJoined, matchSummary]);
+
+  const handleUpdateControlsConfig = useCallback((next: ControlsConfig) => {
+    const saved = saveControlsConfig(next);
+    setControlsConfig(saved);
   }, []);
 
   // Initialize Canvas Renderer
@@ -642,7 +658,11 @@ export default function App() {
   return (
     <div
       id="game-app-root"
-      className="relative w-screen h-screen overflow-hidden bg-[#050506] text-slate-200 font-sans select-none flex flex-col"
+      className={
+        hasJoined
+          ? 'relative w-screen h-dvh overflow-hidden bg-[#050506] text-slate-200 font-sans select-none flex flex-col'
+          : 'relative min-h-screen w-full overflow-x-hidden bg-[#050506] text-slate-200 font-sans select-none flex flex-col'
+      }
       style={{
         backgroundImage: 'radial-gradient(#1a1a2e 1px, transparent 1px)',
         backgroundSize: '32px 32px',
@@ -697,6 +717,8 @@ export default function App() {
           onThrowGrenade={handleThrowGrenade}
           onOpenShop={() => setIsShopOpen(true)}
           onReturnToMenu={handleReturnToMenu}
+          onOpenCalibration={() => setIsCalibrationModalOpen(true)}
+          onOpenHowToPlay={() => setIsOnboardingOpen(true)}
         />
       )}
 
@@ -755,7 +777,7 @@ export default function App() {
       )}
 
       {/* Mobile Touch Controls */}
-      {hasJoined && (
+      {hasJoined && !matchSummary && (
         <TouchControls
           onMove={(x, y) => {
             touchMove.current = { x, y };
@@ -765,6 +787,12 @@ export default function App() {
           }}
           onUseAbility={handleUseAbility}
           onReload={handleReload}
+          onThrowGrenade={handleThrowGrenade}
+          onDeployTurret={handleDeployTurret}
+          grenadeCount={localPlayerState?.grenadeInventory ?? 0}
+          turretCount={localPlayerState?.turretInventory ?? turretInventory}
+          abilityReady={Boolean(localPlayerState && localPlayerState.abilityReadyAt <= Date.now())}
+          controlsConfig={controlsConfig}
         />
       )}
 
@@ -806,9 +834,9 @@ export default function App() {
         />
       )}
 
-      {/* Home Screen / Command Center */}
+      {/* Home Screen / Command Center (Native Document Flow for Full Mobile Scrollability) */}
       {!hasJoined && !showDeployModal && (
-        <div className="fixed inset-0 z-40 overflow-y-auto">
+        <div className="relative z-30 w-full">
           <MilitaryMainMenu
             playerName={playerName}
             playerCoins={playerCoins}
@@ -835,6 +863,10 @@ export default function App() {
             onOpenAuthModal={() => setIsAuthModalOpen(true)}
             isAuthenticated={Boolean(authToken && authenticatedCallsign)}
             leaderboardData={leaderboardData}
+            controlsConfig={controlsConfig}
+            onChangeControlsConfig={handleUpdateControlsConfig}
+            onOpenOnboarding={() => setIsOnboardingOpen(true)}
+            externalViewRequest={menuViewRequest}
           />
         </div>
       )}
@@ -956,7 +988,59 @@ export default function App() {
         }}
       />
 
-      <OrientationGuard />
+      {/* First-Time & Re-openable New Player Onboarding Guide */}
+      <OnboardingModal
+        isOpen={isOnboardingOpen}
+        onClose={() => setIsOnboardingOpen(false)}
+        controlsConfig={controlsConfig}
+        onChangeControlsConfig={handleUpdateControlsConfig}
+        onOpenCalibrationSettings={() => {
+          if (hasJoined) {
+            setIsCalibrationModalOpen(true);
+          } else {
+            setMenuViewRequest({ view: 'settings', nonce: Date.now() });
+          }
+        }}
+        onStartPracticeRun={
+          !hasJoined
+            ? () =>
+                startSoloMatch({
+                  mapId: 'cyber-complex',
+                  gameMode: 'training',
+                  roomId: 'solo-training',
+                })
+            : undefined
+        }
+      />
+
+      {/* In-Match Control Calibration Modal (Accessible from SAT -> Controls) */}
+      {isCalibrationModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+          <div className="bg-[#080d19] border border-sky-500/50 rounded-2xl max-w-2xl w-full max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden my-auto">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-800 bg-slate-950/90 flex items-center justify-between">
+              <span className="font-mono font-black text-sm uppercase text-white">
+                IN-MATCH CONTROL CALIBRATION
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsCalibrationModalOpen(false)}
+                className="min-w-[40px] min-h-[40px] rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+                aria-label="Close Calibration"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+              <ControlCalibrationPanel
+                config={controlsConfig}
+                onChange={handleUpdateControlsConfig}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {hasJoined && !matchSummary && <OrientationGuard />}
     </div>
   );
 }

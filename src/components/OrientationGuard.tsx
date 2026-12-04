@@ -59,14 +59,14 @@ export const OrientationGuard: React.FC<OrientationGuardProps> = ({ onOrientatio
   }
 
   return (
-    <aside aria-label="Orientation Notice" className="fixed inset-0 z-[100] bg-[#060609]/95 backdrop-blur-xl flex flex-col items-center justify-center p-6 text-center select-none animate-fadeIn">
+    <aside aria-label="Orientation Notice" className="fixed inset-0 z-[100] bg-[#060609]/95 backdrop-blur-xl flex flex-col items-center justify-center p-4 sm:p-6 text-center select-none animate-fadeIn overflow-y-auto">
       {/* Tactical Radar Sweep Background Effect */}
       <div className="absolute inset-0 overflow-hidden pointer-events-none opacity-20">
         <div className="w-[500px] h-[500px] rounded-full border border-amber-500/30 absolute -top-20 -left-20 animate-spin" style={{ animationDuration: '20s' }} />
         <div className="w-[400px] h-[400px] rounded-full border border-amber-500/20 absolute -bottom-20 -right-20 animate-spin" style={{ animationDuration: '15s' }} />
       </div>
 
-      <div className="relative z-10 max-w-sm w-full bg-slate-900/95 border border-amber-500/40 rounded-2xl p-6 shadow-2xl shadow-amber-950/40 flex flex-col items-center">
+      <div className="relative z-10 max-w-sm w-full max-h-[90dvh] overflow-y-auto bg-slate-900/95 border border-amber-500/40 rounded-2xl p-6 shadow-2xl shadow-amber-950/40 flex flex-col items-center my-auto">
         {/* Animated Phone Rotate Graphic */}
         <div className="relative w-24 h-24 mb-6 flex items-center justify-center">
           <div className="absolute inset-0 rounded-full bg-amber-500/10 animate-ping opacity-30" />

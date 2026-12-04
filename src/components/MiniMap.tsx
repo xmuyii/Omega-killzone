@@ -28,7 +28,9 @@ export const MiniMap: React.FC<MiniMapProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isFullMap, setIsFullMap] = useState<boolean>(false);
-  const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
+  const [isCollapsed, setIsCollapsed] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -320,14 +322,15 @@ export const MiniMap: React.FC<MiniMapProps> = ({
 
   if (isCollapsed) {
     return (
-      <div className="fixed top-3 left-3 sm:top-4 sm:left-4 z-40">
+      <div className="fixed top-2 left-2 md:top-4 md:left-4 z-40">
         <button
           onClick={() => setIsCollapsed(false)}
-          className="bg-slate-900/90 hover:bg-slate-800 text-sky-400 border border-slate-700/80 rounded-lg px-3 py-1.5 text-xs font-mono font-bold flex items-center gap-1.5 shadow-xl backdrop-blur-md cursor-pointer transition-all"
+          className="min-h-[38px] bg-slate-900/90 hover:bg-slate-800 text-sky-400 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-[11px] font-mono font-bold flex items-center gap-1.5 shadow-xl backdrop-blur-md cursor-pointer transition-all"
           title="Expand Tactical Mini-Map"
         >
           <Target className="w-3.5 h-3.5 text-amber-400" />
-          <span>RADAR [M]</span>
+          <span>RADAR</span>
+          <span className="hidden md:inline">[M]</span>
         </button>
       </div>
     );
@@ -338,8 +341,8 @@ export const MiniMap: React.FC<MiniMapProps> = ({
   const myTeam = player?.team;
 
   return (
-    <div className="fixed top-3 left-3 sm:top-4 sm:left-4 z-40 pointer-events-auto select-none">
-      <div className="bg-slate-950/90 border border-slate-700/80 rounded-xl overflow-hidden shadow-2xl backdrop-blur-md w-48 sm:w-56 transition-all ring-1 ring-white/5">
+    <div className="fixed top-2 left-2 md:top-4 md:left-4 z-40 pointer-events-auto select-none">
+      <div className="bg-slate-950/95 border border-slate-700/80 rounded-xl overflow-hidden shadow-2xl backdrop-blur-md w-36 sm:w-48 md:w-52 transition-all ring-1 ring-white/5">
         {/* Radar Header */}
         <div className="bg-slate-900/90 border-b border-slate-800 px-2.5 py-1.5 flex items-center justify-between text-[10px] font-mono">
           <div className="flex items-center gap-1.5">

@@ -18,9 +18,11 @@ import {
   Eye,
   Sliders,
   Check,
-  Compass
+  Compass,
+  BookOpen,
+  Gamepad2
 } from 'lucide-react';
-import { HeroDefinition, PlayerProfile } from '../types/game';
+import { HeroDefinition } from '../types/game';
 
 interface TacticalSATModalProps {
   isOpen: boolean;
@@ -45,6 +47,8 @@ interface TacticalSATModalProps {
   onOpenAuthModal: () => void;
   onFinishAndSync?: () => void;
   onReturnToMenu?: () => void;
+  onOpenCalibration?: () => void;
+  onOpenHowToPlay?: () => void;
   streamlinedHud: boolean;
   onToggleStreamlinedHud: () => void;
 }
@@ -72,6 +76,8 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
   onOpenAuthModal,
   onFinishAndSync,
   onReturnToMenu,
+  onOpenCalibration,
+  onOpenHowToPlay,
   streamlinedHud,
   onToggleStreamlinedHud,
 }) => {
@@ -255,6 +261,34 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
               <div className="text-[11px] font-bold text-white uppercase">Combat Audio</div>
               <div className="text-[9px] text-slate-400">{isMuted ? 'Muted (M)' : 'Active (M)'}</div>
             </button>
+
+            {onOpenCalibration && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onOpenCalibration();
+                }}
+                className="p-3 bg-slate-900 hover:bg-slate-800 border border-sky-500/40 hover:border-sky-400 rounded-lg text-left transition-all cursor-pointer group"
+              >
+                <Gamepad2 className="w-4 h-4 text-sky-400 mb-1 group-hover:scale-110 transition-transform" />
+                <div className="text-[11px] font-bold text-white uppercase">Controls</div>
+                <div className="text-[9px] text-slate-400">Calibrate Sticks & Size</div>
+              </button>
+            )}
+
+            {onOpenHowToPlay && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onOpenHowToPlay();
+                }}
+                className="p-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-400 rounded-lg text-left transition-all cursor-pointer group"
+              >
+                <BookOpen className="w-4 h-4 text-amber-400 mb-1 group-hover:scale-110 transition-transform" />
+                <div className="text-[11px] font-bold text-white uppercase">How to Play</div>
+                <div className="text-[9px] text-slate-400">Combat & Rules Guide</div>
+              </button>
+            )}
 
             {onFinishAndSync ? (
               <button
