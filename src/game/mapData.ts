@@ -1,267 +1,361 @@
 import { Wall, Bush, Pickup, MapId } from '../types/game';
 import { MAP_CONFIG } from './constants';
 
-export function generateMap(mapId: MapId = 'cyber-complex'): {
+/**
+ * Oyeku Killzone 0 — arenas.
+ *
+ * MapId values are unchanged (they're part of the shared network types), so each
+ * existing id now hosts a redesigned arena. Use MAP_DISPLAY_NAMES in the UI.
+ *
+ * Wall ids are prefixed per arena ('omj', 'ibj', 'ojo', 'oyo'). visuals.ts reads
+ * that prefix from the boundary wall to pick the terrain theme, so the renderer
+ * needs no extra plumbing. Keep the prefixes if you edit the layouts.
+ *
+ * Every arena is built from one base quadrant (or one base arm) that is mirrored
+ * or rotated, so all four sides of the map are fair by construction.
+ */
+
+type MapBundle = {
   walls: Wall[];
   bushes: Bush[];
   pickups: Pickup[];
   spawnPoints: { x: number; y: number }[];
-} {
+};
+
+export const MAP_DISPLAY_NAMES: Record<MapId, { name: string; meaning: string; blurb: string }> = {
+  'cyber-complex': {
+    name: 'Oyeku Meji',
+    meaning: 'The Odu of night, doubled',
+    blurb:
+      "Ifá's divination tray laid out as a battlefield. Two columns of paired bars frame a shrine sanctum, with mud-walled compounds in the corners.",
+  },
+  'bunker-9': {
+    name: 'Ibojì Ọba',
+    meaning: "The King's Tomb",
+    blurb:
+      'A cross of pillared halls around a burial chamber, with four sealed vaults. Tight lanes, hard corners, drifting incense smoke.',
+  },
+  'neon-slums': {
+    name: 'Ọjà Òkùnkùn',
+    meaning: 'The Dark Market',
+    blurb:
+      'A night market of striped stalls and lantern light around a white-wrapped iroko tree. Adire cloth lines hide anyone who wants to disappear.',
+  },
+  'desert-outpost': {
+    name: 'Òyó-Ilé',
+    meaning: 'Old Oyo, the ruined capital',
+    blurb:
+      'Broken city walls and a colonnaded palace court on red laterite. Long sightlines, little cover, and savanna grass between the ruins.',
+  },
+};
+
+// ---------------------------------------------------------------------------
+// Geometry helpers
+// ---------------------------------------------------------------------------
+
+const W = MAP_CONFIG.width;
+const H = MAP_CONFIG.height;
+const CX = W / 2;
+const CY = H / 2;
+const THICK = 40;
+
+interface Rect {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  type?: Wall['type'];
+}
+
+interface Spot {
+  id: string;
+  x: number;
+  y: number;
+}
+
+const flipRect = (r: Rect, fx: boolean, fy: boolean, tag: string): Rect => ({
+  ...r,
+  id: `${r.id}-${tag}`,
+  x: fx ? W - r.x - r.w : r.x,
+  y: fy ? H - r.y - r.h : r.y,
+});
+
+/** Mirror a north-west quadrant into all four corners. */
+const quadRects = (rs: Rect[]): Rect[] =>
+  rs.flatMap((r) => [
+    flipRect(r, false, false, 'nw'),
+    flipRect(r, true, false, 'ne'),
+    flipRect(r, false, true, 'sw'),
+    flipRect(r, true, true, 'se'),
+  ]);
+
+/** Rotate a rectangle 90 degrees clockwise around the map centre. */
+const rot90Rect = (r: Rect): Rect => {
+  const dx = r.x + r.w / 2 - CX;
+  const dy = r.y + r.h / 2 - CY;
+  const ncx = CX - dy;
+  const ncy = CY + dx;
+  return { ...r, x: ncx - r.h / 2, y: ncy - r.w / 2, w: r.h, h: r.w };
+};
+
+/** Repeat one arm (e.g. the north hall) four times around the centre. */
+const radialRects = (rs: Rect[]): Rect[] =>
+  rs.flatMap((r) => {
+    const out: Rect[] = [];
+    let cur = r;
+    for (let i = 0; i < 4; i++) {
+      out.push({ ...cur, id: `${r.id}-${i}` });
+      cur = rot90Rect(cur);
+    }
+    return out;
+  });
+
+const quadSpots = <T extends Spot>(items: T[]): T[] =>
+  items.flatMap((o) => [
+    { ...o, id: `${o.id}-nw` },
+    { ...o, id: `${o.id}-ne`, x: W - o.x },
+    { ...o, id: `${o.id}-sw`, y: H - o.y },
+    { ...o, id: `${o.id}-se`, x: W - o.x, y: H - o.y },
+  ]);
+
+const radialSpots = <T extends Spot>(items: T[]): T[] =>
+  items.flatMap((o) => {
+    const out: T[] = [];
+    let x = o.x;
+    let y = o.y;
+    for (let i = 0; i < 4; i++) {
+      out.push({ ...o, id: `${o.id}-${i}`, x, y });
+      const nx = CX - (y - CY);
+      const ny = CY + (x - CX);
+      x = nx;
+      y = ny;
+    }
+    return out;
+  });
+
+const frame = (p: string): Wall[] => [
+  { id: `${p}-b-top`, x: 0, y: 0, width: W, height: THICK, type: 'wall' },
+  { id: `${p}-b-bottom`, x: 0, y: H - THICK, width: W, height: THICK, type: 'wall' },
+  { id: `${p}-b-left`, x: 0, y: 0, width: THICK, height: H, type: 'wall' },
+  { id: `${p}-b-right`, x: W - THICK, y: 0, width: THICK, height: H, type: 'wall' },
+];
+
+const toWalls = (p: string, rs: Rect[]): Wall[] => [
+  ...frame(p),
+  ...rs.map(
+    (r): Wall => ({
+      id: `${p}-${r.id}`,
+      x: Math.round(r.x),
+      y: Math.round(r.y),
+      width: Math.round(r.w),
+      height: Math.round(r.h),
+      type: r.type ?? 'wall',
+    })
+  ),
+];
+
+const bush = (id: string, x: number, y: number, radius: number): Bush => ({ id, x, y, radius });
+const pickup = (id: string, type: Pickup['type'], x: number, y: number, amount: number): Pickup => ({
+  id,
+  type,
+  x,
+  y,
+  amount,
+});
+
+/** A walled courtyard in the north-west corner. Doors face east and south; quadRects mirrors it. */
+const compoundNW = (id: string, x0: number, y0: number, s: number, door = 130): Rect[] => {
+  const seg = (s - door) / 2;
+  const t = 32;
+  return [
+    { id: `${id}-t`, x: x0, y: y0, w: s, h: t },
+    { id: `${id}-l`, x: x0, y: y0, w: t, h: s },
+    { id: `${id}-r1`, x: x0 + s - t, y: y0, w: t, h: seg },
+    { id: `${id}-r2`, x: x0 + s - t, y: y0 + s - seg, w: t, h: seg },
+    { id: `${id}-b1`, x: x0, y: y0 + s - t, w: seg, h: t },
+    { id: `${id}-b2`, x: x0 + s - seg, y: y0 + s - t, w: seg, h: t },
+  ];
+};
+
+// ---------------------------------------------------------------------------
+// Entry point
+// ---------------------------------------------------------------------------
+
+export function generateMap(mapId: MapId = 'cyber-complex'): MapBundle {
   switch (mapId) {
     case 'bunker-9':
-      return generateBunker9Map();
+      return generateIbojiObaMap();
     case 'neon-slums':
-      return generateNeonSlumsMap();
+      return generateOjaOkunkunMap();
     case 'desert-outpost':
-      return generateDesertOutpostMap();
+      return generateOyoIleMap();
     case 'cyber-complex':
     default:
       return generateDefaultMap();
   }
 }
 
-export function generateDefaultMap(): { walls: Wall[]; bushes: Bush[]; pickups: Pickup[]; spawnPoints: { x: number; y: number }[] } {
-  const W = MAP_CONFIG.width;
-  const H = MAP_CONFIG.height;
-  const walls: Wall[] = [];
+// ---------------------------------------------------------------------------
+// 1. OYEKU MEJI (cyber-complex) — the divination tray
+//    Two columns of four "II" marks (the Oyeku Meji signature) flank a sanctum
+//    ring of eight posts. Esu shrines guard the four lane mouths.
+// ---------------------------------------------------------------------------
+export function generateDefaultMap(): MapBundle {
+  const p = 'omj';
+  const rects: Rect[] = [];
 
-  // Outer boundary walls
-  const wallThick = 40;
-  walls.push({ id: 'b-top', x: 0, y: 0, width: W, height: wallThick, type: 'wall' });
-  walls.push({ id: 'b-bottom', x: 0, y: H - wallThick, width: W, height: wallThick, type: 'wall' });
-  walls.push({ id: 'b-left', x: 0, y: 0, width: wallThick, height: H, type: 'wall' });
-  walls.push({ id: 'b-right', x: W - wallThick, y: 0, width: wallThick, height: H, type: 'wall' });
+  // Ile Ifa sanctum: eight carved posts, gates open to N/E/S/W
+  for (let i = 0; i < 8; i++) {
+    const a = Math.PI / 8 + (i * Math.PI) / 4;
+    rects.push({
+      id: `post-${i}`,
+      x: CX + Math.cos(a) * 250 - 27,
+      y: CY + Math.sin(a) * 250 - 27,
+      w: 54,
+      h: 54,
+      type: 'pillar',
+    });
+  }
+  rects.push({ id: 'altar-a', x: CX - 130, y: CY - 30, w: 60, h: 60, type: 'crate' });
+  rects.push({ id: 'altar-b', x: CX + 70, y: CY - 30, w: 60, h: 60, type: 'crate' });
 
-  // Tactical Central Complex (Courtyard & Storage)
-  // Center bunker structure (openings on 4 sides)
-  const cx = W / 2;
-  const cy = H / 2;
-  const cSize = 480;
+  // The Odu: 2 columns x 4 rows of paired bars, with a 80px slot between each pair
+  const barW = 34;
+  const barH = 200;
+  const slot = 80;
+  const rows = [-540, -180, 180, 540];
+  ([-640, 640] as const).forEach((xs) => {
+    const side = xs < 0 ? 'l' : 'r';
+    rows.forEach((dy, r) => {
+      const left = CX + xs - (barW * 2 + slot) / 2;
+      const top = CY + dy - barH / 2;
+      rects.push({ id: `odu-${side}${r}a`, x: left, y: top, w: barW, h: barH });
+      rects.push({ id: `odu-${side}${r}b`, x: left + barW + slot, y: top, w: barW, h: barH });
+    });
+  });
 
-  // Center room walls with doorways
-  // Top center wall with door
-  walls.push({ id: 'c-top-1', x: cx - cSize / 2, y: cy - cSize / 2, width: 170, height: 32, type: 'wall' });
-  walls.push({ id: 'c-top-2', x: cx + cSize / 2 - 170, y: cy - cSize / 2, width: 170, height: 32, type: 'wall' });
+  // Mud-walled compounds in each corner
+  rects.push(...quadRects(compoundNW('cmp', 200, 200, 380)));
+  rects.push(...quadRects([
+    { id: 'pot-a', x: 260, y: 260, w: 64, h: 64, type: 'crate' },
+    { id: 'pot-b', x: 260, y: 334, w: 50, h: 50, type: 'crate' },
+  ]));
 
-  // Bottom center wall with door
-  walls.push({ id: 'c-bot-1', x: cx - cSize / 2, y: cy + cSize / 2 - 32, width: 170, height: 32, type: 'wall' });
-  walls.push({ id: 'c-bot-2', x: cx + cSize / 2 - 170, y: cy + cSize / 2 - 32, width: 170, height: 32, type: 'wall' });
+  // Esu shrines at the four lane mouths
+  rects.push(...radialRects([{ id: 'esu', x: CX - 25, y: 500, w: 50, h: 50, type: 'pillar' }]));
 
-  // Left center wall with door
-  walls.push({ id: 'c-left-1', x: cx - cSize / 2, y: cy - cSize / 2, width: 32, height: 170, type: 'wall' });
-  walls.push({ id: 'c-left-2', x: cx - cSize / 2, y: cy + cSize / 2 - 170, width: 32, height: 170, type: 'wall' });
-
-  // Right center wall with door
-  walls.push({ id: 'c-right-1', x: cx + cSize / 2 - 32, y: cy - cSize / 2, width: 32, height: 170, type: 'wall' });
-  walls.push({ id: 'c-right-2', x: cx + cSize / 2 - 32, y: cy + cSize / 2 - 170, width: 32, height: 170, type: 'wall' });
-
-  // Central tactical pillars
-  walls.push({ id: 'c-pillar-1', x: cx - 100, y: cy - 100, width: 50, height: 50, type: 'pillar' });
-  walls.push({ id: 'c-pillar-2', x: cx + 50, y: cy - 100, width: 50, height: 50, type: 'pillar' });
-  walls.push({ id: 'c-pillar-3', x: cx - 100, y: cy + 50, width: 50, height: 50, type: 'pillar' });
-  walls.push({ id: 'c-pillar-4', x: cx + 50, y: cy + 50, width: 50, height: 50, type: 'pillar' });
-
-  // North-West Sector: Warehouses & Shipping Crates
-  walls.push({ id: 'nw-w1', x: 250, y: 350, width: 380, height: 32, type: 'wall' });
-  walls.push({ id: 'nw-w2', x: 250, y: 350, width: 32, height: 420, type: 'wall' });
-  walls.push({ id: 'nw-w3', x: 250, y: 770, width: 220, height: 32, type: 'wall' });
-  // NW Crates
-  walls.push({ id: 'nw-crate-1', x: 380, y: 460, width: 64, height: 64, type: 'crate' });
-  walls.push({ id: 'nw-crate-2', x: 480, y: 460, width: 64, height: 64, type: 'crate' });
-  walls.push({ id: 'nw-crate-3', x: 380, y: 600, width: 90, height: 50, type: 'crate' });
-  walls.push({ id: 'nw-pillar', x: 750, y: 550, width: 44, height: 44, type: 'pillar' });
-
-  // North-East Sector: Power Station & Alleyways
-  walls.push({ id: 'ne-w1', x: W - 680, y: 300, width: 420, height: 32, type: 'wall' });
-  walls.push({ id: 'ne-w2', x: W - 300, y: 300, width: 32, height: 450, type: 'wall' });
-  walls.push({ id: 'ne-w3', x: W - 680, y: 550, width: 280, height: 32, type: 'wall' });
-  walls.push({ id: 'ne-crate-1', x: W - 520, y: 400, width: 60, height: 60, type: 'crate' });
-  walls.push({ id: 'ne-crate-2', x: W - 420, y: 400, width: 60, height: 60, type: 'crate' });
-  walls.push({ id: 'ne-pillar', x: W - 800, y: 620, width: 44, height: 44, type: 'pillar' });
-
-  // South-West Sector: Hangar & Storage Rooms
-  walls.push({ id: 'sw-w1', x: 300, y: H - 750, width: 450, height: 32, type: 'wall' });
-  walls.push({ id: 'sw-w2', x: 300, y: H - 750, width: 32, height: 400, type: 'wall' });
-  walls.push({ id: 'sw-w3', x: 500, y: H - 450, width: 32, height: 250, type: 'wall' });
-  walls.push({ id: 'sw-crate-1', x: 420, y: H - 650, width: 70, height: 50, type: 'crate' });
-  walls.push({ id: 'sw-crate-2', x: 600, y: H - 600, width: 50, height: 70, type: 'crate' });
-  walls.push({ id: 'sw-pillar', x: 800, y: H - 700, width: 44, height: 44, type: 'pillar' });
-
-  // South-East Sector: Cargo Docks & Barriers
-  walls.push({ id: 'se-w1', x: W - 720, y: H - 700, width: 32, height: 450, type: 'wall' });
-  walls.push({ id: 'se-w2', x: W - 720, y: H - 400, width: 420, height: 32, type: 'wall' });
-  walls.push({ id: 'se-crate-1', x: W - 550, y: H - 550, width: 80, height: 60, type: 'crate' });
-  walls.push({ id: 'se-crate-2', x: W - 420, y: H - 650, width: 60, height: 80, type: 'crate' });
-  walls.push({ id: 'se-pillar', x: W - 820, y: H - 750, width: 44, height: 44, type: 'pillar' });
-
-  // Mid-way chokepoint barriers
-  walls.push({ id: 'mid-n', x: cx - 20, y: 380, width: 40, height: 320, type: 'wall' });
-  walls.push({ id: 'mid-s', x: cx - 20, y: H - 700, width: 40, height: 320, type: 'wall' });
-  walls.push({ id: 'mid-w', x: 380, y: cy - 20, width: 320, height: 40, type: 'wall' });
-  walls.push({ id: 'mid-e', x: W - 700, y: cy - 20, width: 320, height: 40, type: 'wall' });
-
-  // Perimeter cover crates
-  walls.push({ id: 'cov-1', x: 850, y: 950, width: 60, height: 60, type: 'crate' });
-  walls.push({ id: 'cov-2', x: W - 910, y: 950, width: 60, height: 60, type: 'crate' });
-  walls.push({ id: 'cov-3', x: 850, y: H - 1010, width: 60, height: 60, type: 'crate' });
-  walls.push({ id: 'cov-4', x: W - 910, y: H - 1010, width: 60, height: 60, type: 'crate' });
-
-  // Bushes (Ambush zones & tactical hiding spots)
   const bushes: Bush[] = [
-    // Center surroundings
-    { id: 'b-c1', x: cx - 320, y: cy - 320, radius: 65 },
-    { id: 'b-c2', x: cx + 320, y: cy - 320, radius: 65 },
-    { id: 'b-c3', x: cx - 320, y: cy + 320, radius: 65 },
-    { id: 'b-c4', x: cx + 320, y: cy + 320, radius: 65 },
-
-    // North corridors
-    { id: 'b-n1', x: cx - 180, y: 720, radius: 55 },
-    { id: 'b-n2', x: cx + 180, y: 720, radius: 55 },
-    { id: 'b-nw', x: 700, y: 380, radius: 70 },
-    { id: 'b-ne', x: W - 700, y: 380, radius: 70 },
-
-    // South corridors
-    { id: 'b-s1', x: cx - 180, y: H - 720, radius: 55 },
-    { id: 'b-s2', x: cx + 180, y: H - 720, radius: 55 },
-    { id: 'b-sw', x: 720, y: H - 420, radius: 70 },
-    { id: 'b-se', x: W - 720, y: H - 420, radius: 70 },
-
-    // Flanks
-    { id: 'b-w1', x: 420, y: cy - 180, radius: 60 },
-    { id: 'b-w2', x: 420, y: cy + 180, radius: 60 },
-    { id: 'b-e1', x: W - 420, y: cy - 180, radius: 60 },
-    { id: 'b-e2', x: W - 420, y: cy + 180, radius: 60 },
+    bush('ewe-l', CX - 640, CY, 70),
+    bush('ewe-r', CX + 640, CY, 70),
+    bush('ewe-n', CX, CY - 640, 65),
+    bush('ewe-s', CX, CY + 640, 65),
+    bush('ewe-nw', CX - 380, CY - 380, 65),
+    bush('ewe-ne', CX + 380, CY - 380, 65),
+    bush('ewe-sw', CX - 380, CY + 380, 65),
+    bush('ewe-se', CX + 380, CY + 380, 65),
   ];
 
-  // Pickups scattered across the arena
   const pickups: Pickup[] = [
-    // Center prizes
-    { id: 'p-c-ammo', type: 'ammo', x: cx, y: cy, amount: 50 },
-    { id: 'p-c-boost', type: 'damage_boost', x: cx, y: cy - 140, amount: 1 },
-    { id: 'p-c-speed', type: 'speed_boost', x: cx, y: cy + 140, amount: 1 },
-
-    // NW wing
-    { id: 'p-nw-hp', type: 'health', x: 320, y: 440, amount: 400 },
-    { id: 'p-nw-ammo', type: 'ammo', x: 580, y: 640, amount: 30 },
-    { id: 'p-nw-armor', type: 'armor', x: 720, y: 720, amount: 350 },
-
-    // NE wing
-    { id: 'p-ne-armor', type: 'armor', x: W - 380, y: 480, amount: 350 },
-    { id: 'p-ne-ammo', type: 'ammo', x: W - 580, y: 620, amount: 30 },
-    { id: 'p-ne-speed', type: 'speed_boost', x: W - 740, y: 450, amount: 1 },
-
-    // SW wing
-    { id: 'p-sw-hp', type: 'health', x: 450, y: H - 400, amount: 400 },
-    { id: 'p-sw-armor', type: 'armor', x: 620, y: H - 650, amount: 350 },
-    { id: 'p-sw-ammo', type: 'ammo', x: 780, y: H - 550, amount: 30 },
-
-    // SE wing
-    { id: 'p-se-hp', type: 'health', x: W - 480, y: H - 450, amount: 400 },
-    { id: 'p-se-ammo', type: 'ammo', x: W - 620, y: H - 650, amount: 30 },
-    { id: 'p-se-armor', type: 'armor', x: W - 780, y: H - 520, amount: 350 },
-
-    // Midfield caches
-    { id: 'p-mid-n', type: 'ammo', x: cx, y: 800, amount: 40 },
-    { id: 'p-mid-s', type: 'ammo', x: cx, y: H - 800, amount: 40 },
-    { id: 'p-mid-w', type: 'health', x: 800, y: cy, amount: 300 },
-    { id: 'p-mid-e', type: 'health', x: W - 800, y: cy, amount: 300 },
-    // Strategic Deployables
-    { id: 'p-turret-1', type: 'turret', x: cx - 220, y: cy, amount: 1 },
-    { id: 'p-turret-2', type: 'turret', x: cx + 220, y: cy, amount: 1 },
-    { id: 'p-grenade-1', type: 'grenade', x: cx, y: cy - 220, amount: 2 },
-    { id: 'p-grenade-2', type: 'grenade', x: cx, y: cy + 220, amount: 2 },
+    pickup('p-core', 'damage_boost', CX, CY, 1),
+    pickup('p-sanct-n', 'ammo', CX, CY - 150, 50),
+    pickup('p-sanct-s', 'ammo', CX, CY + 150, 50),
+    pickup('p-turret', 'turret', CX - 175, CY, 1),
+    pickup('p-grenade', 'grenade', CX + 175, CY, 2),
+    pickup('p-odu-l', 'speed_boost', CX - 640, CY, 1),
+    pickup('p-odu-r', 'speed_boost', CX + 640, CY, 1),
+    ...quadSpots([pickup('p-hp', 'health', 440, 440, 400)]),
+    ...radialSpots([pickup('p-armor', 'armor', CX, 760, 350)]),
+    ...quadSpots([pickup('p-ammo', 'ammo', 500, 690, 40)]),
   ];
 
-  // Tactical spawn locations spread out across the map
   const spawnPoints = [
-    { x: 180, y: 180 },
-    { x: W - 180, y: 180 },
-    { x: 180, y: H - 180 },
-    { x: W - 180, y: H - 180 },
-    { x: cx, y: 180 },
-    { x: cx, y: H - 180 },
-    { x: 180, y: cy },
-    { x: W - 180, y: cy },
-    { x: 850, y: 650 },
-    { x: W - 850, y: 650 },
-    { x: 850, y: H - 650 },
-    { x: W - 850, y: H - 650 },
+    { x: 140, y: 140 },
+    { x: W - 140, y: 140 },
+    { x: 140, y: H - 140 },
+    { x: W - 140, y: H - 140 },
+    { x: CX, y: 180 },
+    { x: CX, y: H - 180 },
+    { x: 180, y: CY },
+    { x: W - 180, y: CY },
   ];
 
-  return { walls, bushes, pickups, spawnPoints };
+  return { walls: toWalls(p, rects), bushes, pickups, spawnPoints };
 }
 
-// 2. BUNKER 9: Subterranean Vault with heavy blast walls, trenches and pillars
-function generateBunker9Map(): { walls: Wall[]; bushes: Bush[]; pickups: Pickup[]; spawnPoints: { x: number; y: number }[] } {
-  const W = MAP_CONFIG.width;
-  const H = MAP_CONFIG.height;
-  const walls: Wall[] = [];
-  const wallThick = 40;
+// ---------------------------------------------------------------------------
+// 2. IBOJI OBA (bunker-9) — the king's tomb
+//    A cross of colonnaded halls around a burial chamber. Four vaults sit in the
+//    corners, each opening onto a hall through a doorway.
+// ---------------------------------------------------------------------------
+function generateIbojiObaMap(): MapBundle {
+  const p = 'ibj';
+  const rects: Rect[] = [];
 
-  walls.push({ id: 'b-top', x: 0, y: 0, width: W, height: wallThick, type: 'wall' });
-  walls.push({ id: 'b-bottom', x: 0, y: H - wallThick, width: W, height: wallThick, type: 'wall' });
-  walls.push({ id: 'b-left', x: 0, y: 0, width: wallThick, height: H, type: 'wall' });
-  walls.push({ id: 'b-right', x: W - wallThick, y: 0, width: wallThick, height: H, type: 'wall' });
+  // Burial chamber: 560 square, 170 door on each side (north pair, rotated 4x)
+  rects.push(
+    ...radialRects([
+      { id: 'cham-a', x: CX - 280, y: CY - 280, w: 195, h: 32 },
+      { id: 'cham-b', x: CX + 85, y: CY - 280, w: 195, h: 32 },
+    ])
+  );
+  // Four sarcophagus pillars inside the chamber
+  rects.push({ id: 'cham-p1', x: CX - 132, y: CY - 132, w: 44, h: 44, type: 'pillar' });
+  rects.push({ id: 'cham-p2', x: CX + 88, y: CY - 132, w: 44, h: 44, type: 'pillar' });
+  rects.push({ id: 'cham-p3', x: CX - 132, y: CY + 88, w: 44, h: 44, type: 'pillar' });
+  rects.push({ id: 'cham-p4', x: CX + 88, y: CY + 88, w: 44, h: 44, type: 'pillar' });
 
-  const cx = W / 2;
-  const cy = H / 2;
+  // Hall walls (north arm). Each side has a doorway at y 590..740 into the vaults.
+  rects.push(
+    ...radialRects([
+      { id: 'hall-la', x: CX - 226, y: 360, w: 36, h: 230 },
+      { id: 'hall-lb', x: CX - 226, y: 740, w: 36, h: 260 },
+      { id: 'hall-ra', x: CX + 190, y: 360, w: 36, h: 230 },
+      { id: 'hall-rb', x: CX + 190, y: 740, w: 36, h: 260 },
+    ])
+  );
+  // Hall colonnade, staggered, with a 124px lane down the middle
+  rects.push(
+    ...radialRects([
+      { id: 'col-a', x: CX - 112, y: 420, w: 50, h: 50, type: 'pillar' },
+      { id: 'col-b', x: CX + 62, y: 520, w: 50, h: 50, type: 'pillar' },
+      { id: 'col-c', x: CX - 112, y: 620, w: 50, h: 50, type: 'pillar' },
+      { id: 'col-d', x: CX + 62, y: 720, w: 50, h: 50, type: 'pillar' },
+      { id: 'col-e', x: CX - 112, y: 820, w: 50, h: 50, type: 'pillar' },
+    ])
+  );
 
-  // Central Octagonal Missile Silo
-  walls.push({ id: 'silo-top', x: cx - 220, y: cy - 240, width: 440, height: 36, type: 'wall' });
-  walls.push({ id: 'silo-bot', x: cx - 220, y: cy + 204, width: 440, height: 36, type: 'wall' });
-  walls.push({ id: 'silo-left', x: cx - 240, y: cy - 140, width: 36, height: 280, type: 'wall' });
-  walls.push({ id: 'silo-right', x: cx + 204, y: cy - 140, width: 36, height: 280, type: 'wall' });
-
-  // Center Silo Core Pillars
-  walls.push({ id: 'core-p1', x: cx - 60, y: cy - 60, width: 45, height: 45, type: 'pillar' });
-  walls.push({ id: 'core-p2', x: cx + 15, y: cy - 60, width: 45, height: 45, type: 'pillar' });
-  walls.push({ id: 'core-p3', x: cx - 60, y: cy + 15, width: 45, height: 45, type: 'pillar' });
-  walls.push({ id: 'core-p4', x: cx + 15, y: cy + 15, width: 45, height: 45, type: 'pillar' });
-
-  // Heavy Blast Corridors
-  walls.push({ id: 'corridor-n1', x: cx - 350, y: 400, width: 260, height: 36, type: 'wall' });
-  walls.push({ id: 'corridor-n2', x: cx + 90, y: 400, width: 260, height: 36, type: 'wall' });
-  walls.push({ id: 'corridor-s1', x: cx - 350, y: H - 436, width: 260, height: 36, type: 'wall' });
-  walls.push({ id: 'corridor-s2', x: cx + 90, y: H - 436, width: 260, height: 36, type: 'wall' });
-
-  // West & East Command Centers
-  walls.push({ id: 'cmd-w1', x: 380, y: cy - 350, width: 36, height: 700, type: 'wall' });
-  walls.push({ id: 'cmd-w-crate1', x: 260, y: cy - 120, width: 70, height: 70, type: 'crate' });
-  walls.push({ id: 'cmd-w-crate2', x: 260, y: cy + 50, width: 70, height: 70, type: 'crate' });
-
-  walls.push({ id: 'cmd-e1', x: W - 416, y: cy - 350, width: 36, height: 700, type: 'wall' });
-  walls.push({ id: 'cmd-e-crate1', x: W - 330, y: cy - 120, width: 70, height: 70, type: 'crate' });
-  walls.push({ id: 'cmd-e-crate2', x: W - 330, y: cy + 50, width: 70, height: 70, type: 'crate' });
-
-  // Heavy Defensive Pillboxes
-  walls.push({ id: 'pb-nw', x: 620, y: 650, width: 60, height: 60, type: 'pillar' });
-  walls.push({ id: 'pb-ne', x: W - 680, y: 650, width: 60, height: 60, type: 'pillar' });
-  walls.push({ id: 'pb-sw', x: 620, y: H - 710, width: 60, height: 60, type: 'pillar' });
-  walls.push({ id: 'pb-se', x: W - 680, y: H - 710, width: 60, height: 60, type: 'pillar' });
+  // Vaults (north-west base, rotated into the other three corners)
+  rects.push(
+    ...radialRects([
+      { id: 'vault-t', x: 300, y: 340, w: 620, h: 32 },
+      { id: 'vault-l', x: 300, y: 340, w: 32, h: 520 },
+      { id: 'vault-b', x: 300, y: 828, w: 620, h: 32 },
+      { id: 'vault-r1', x: 888, y: 340, w: 32, h: 250 },
+      { id: 'vault-r2', x: 888, y: 740, w: 32, h: 120 },
+      { id: 'sarc-a', x: 380, y: 420, w: 110, h: 60, type: 'crate' },
+      { id: 'sarc-b', x: 380, y: 740, w: 110, h: 60, type: 'crate' },
+      { id: 'vault-p', x: 580, y: 570, w: 50, h: 50, type: 'pillar' },
+    ])
+  );
 
   const bushes: Bush[] = [
-    { id: 'b-steam-1', x: cx - 400, y: cy, radius: 65 },
-    { id: 'b-steam-2', x: cx + 400, y: cy, radius: 65 },
-    { id: 'b-steam-3', x: cx, y: cy - 400, radius: 65 },
-    { id: 'b-steam-4', x: cx, y: cy + 400, radius: 65 },
-    { id: 'b-cor-nw', x: 500, y: 500, radius: 60 },
-    { id: 'b-cor-ne', x: W - 500, y: 500, radius: 60 },
-    { id: 'b-cor-sw', x: 500, y: H - 500, radius: 60 },
-    { id: 'b-cor-se', x: W - 500, y: H - 500, radius: 60 },
+    bush('smoke-nw', CX - 330, CY - 330, 65),
+    bush('smoke-ne', CX + 330, CY - 330, 65),
+    bush('smoke-sw', CX - 330, CY + 330, 65),
+    bush('smoke-se', CX + 330, CY + 330, 65),
+    ...radialSpots([bush('smoke-vault', 440, 590, 55)]),
   ];
 
   const pickups: Pickup[] = [
-    { id: 'b-p-silo', type: 'damage_boost', x: cx, y: cy, amount: 1 },
-    { id: 'b-p-n', type: 'armor', x: cx, y: 260, amount: 400 },
-    { id: 'b-p-s', type: 'armor', x: cx, y: H - 260, amount: 400 },
-    { id: 'b-p-w', type: 'health', x: 240, y: cy, amount: 450 },
-    { id: 'b-p-e', type: 'health', x: W - 240, y: cy, amount: 450 },
-    { id: 'b-p-ammo1', x: 680, y: 800, type: 'ammo', amount: 50 },
-    { id: 'b-p-ammo2', x: W - 680, y: 800, type: 'ammo', amount: 50 },
-    { id: 'b-p-ammo3', x: 680, y: H - 800, type: 'ammo', amount: 50 },
-    { id: 'b-p-ammo4', x: W - 680, y: H - 800, type: 'ammo', amount: 50 },
-    { id: 'b-p-turret', x: cx, y: cy - 200, type: 'turret', amount: 1 },
-    { id: 'b-p-grenade', x: cx, y: cy + 200, type: 'grenade', amount: 2 },
+    pickup('p-core', 'damage_boost', CX, CY, 1),
+    pickup('p-cham-n', 'ammo', CX, CY - 190, 50),
+    pickup('p-cham-s', 'ammo', CX, CY + 190, 50),
+    pickup('p-turret', 'turret', CX - 190, CY, 1),
+    pickup('p-grenade', 'grenade', CX + 190, CY, 2),
+    ...radialSpots([pickup('p-vault-armor', 'armor', 700, 600, 400)]),
+    ...radialSpots([pickup('p-hall-hp', 'health', CX, 600, 450)]),
+    ...radialSpots([pickup('p-vault-ammo', 'ammo', 780, 450, 50)]),
   ];
 
   const spawnPoints = [
@@ -269,88 +363,59 @@ function generateBunker9Map(): { walls: Wall[]; bushes: Bush[]; pickups: Pickup[
     { x: W - 220, y: 220 },
     { x: 220, y: H - 220 },
     { x: W - 220, y: H - 220 },
-    { x: cx - 500, y: cy },
-    { x: cx + 500, y: cy },
-    { x: cx, y: cy - 600 },
-    { x: cx, y: cy + 600 },
+    { x: CX, y: 220 },
+    { x: CX, y: H - 220 },
+    { x: 220, y: CY },
+    { x: W - 220, y: CY },
   ];
 
-  return { walls, bushes, pickups, spawnPoints };
+  return { walls: toWalls(p, rects), bushes, pickups, spawnPoints };
 }
 
-// 3. NEON SLUMS: Urban Alleyways & Marketplace
-function generateNeonSlumsMap(): { walls: Wall[]; bushes: Bush[]; pickups: Pickup[]; spawnPoints: { x: number; y: number }[] } {
-  const W = MAP_CONFIG.width;
-  const H = MAP_CONFIG.height;
-  const walls: Wall[] = [];
-  const wallThick = 40;
+// ---------------------------------------------------------------------------
+// 3. OJA OKUNKUN (neon-slums) — the dark market
+//    Stalls in clustered rows, two wide avenues crossing at a plaza, and a big
+//    iroko tree in the middle. Lamp posts mark the intersections.
+// ---------------------------------------------------------------------------
+function generateOjaOkunkunMap(): MapBundle {
+  const p = 'ojo';
+  const rects: Rect[] = [];
 
-  walls.push({ id: 'b-top', x: 0, y: 0, width: W, height: wallThick, type: 'wall' });
-  walls.push({ id: 'b-bottom', x: 0, y: H - wallThick, width: W, height: wallThick, type: 'wall' });
-  walls.push({ id: 'b-left', x: 0, y: 0, width: wallThick, height: H, type: 'wall' });
-  walls.push({ id: 'b-right', x: W - wallThick, y: 0, width: wallThick, height: H, type: 'wall' });
+  rects.push(
+    ...quadRects([
+      { id: 'stall-1', x: 340, y: 340, w: 150, h: 84 },
+      { id: 'stall-2', x: 560, y: 340, w: 150, h: 84 },
+      { id: 'stall-3', x: 340, y: 560, w: 84, h: 150 },
+      { id: 'stall-4', x: 780, y: 420, w: 84, h: 180 },
+      { id: 'stall-5', x: 560, y: 560, w: 150, h: 84 },
+      { id: 'stall-6', x: 760, y: 720, w: 150, h: 84 },
+      { id: 'stall-7', x: 360, y: 840, w: 150, h: 84 },
+      { id: 'stall-ave-ns', x: CX - 240, y: 420, w: 84, h: 260 },
+      { id: 'stall-ave-ew', x: 420, y: CY - 240, w: 260, h: 84 },
+      { id: 'bale-1', x: 640, y: 440, w: 70, h: 70, type: 'crate' },
+      { id: 'bale-2', x: 920, y: 520, w: 64, h: 64, type: 'crate' },
+      { id: 'bale-3', x: 960, y: 1000, w: 70, h: 70, type: 'crate' },
+      { id: 'bale-plaza', x: CX - 210, y: CY - 210, w: 60, h: 60, type: 'crate' },
+      { id: 'lamp', x: 838, y: 838, w: 44, h: 44, type: 'pillar' },
+    ])
+  );
+  // The iroko, wrapped in white cloth, at the heart of the plaza
+  rects.push({ id: 'iroko', x: CX - 48, y: CY - 48, w: 96, h: 96, type: 'pillar' });
 
-  const cx = W / 2;
-  const cy = H / 2;
-
-  // Central Neon Plaza (Crossroads)
-  // Vendor Shacks and Stalls
-  const shacks = [
-    { x: cx - 360, y: cy - 360, w: 140, h: 90 },
-    { x: cx + 220, y: cy - 360, w: 140, h: 90 },
-    { x: cx - 360, y: cy + 270, w: 140, h: 90 },
-    { x: cx + 220, y: cy + 270, w: 140, h: 90 },
-    // Alley Barricades
-    { x: cx - 18, y: 320, w: 36, h: 260 },
-    { x: cx - 18, y: H - 580, w: 36, h: 260 },
-    { x: 320, y: cy - 18, w: 260, h: 36 },
-    { x: W - 580, y: cy - 18, w: 260, h: 36 },
-  ];
-
-  shacks.forEach((s, idx) => {
-    walls.push({ id: `slum-w-${idx}`, x: s.x, y: s.y, width: s.w, height: s.h, type: 'wall' });
-  });
-
-  // Dense Marketplace Shipping Crates
-  const crates = [
-    { x: cx - 120, y: cy - 120, w: 60, h: 60 },
-    { x: cx + 60, y: cy - 120, w: 60, h: 60 },
-    { x: cx - 120, y: cy + 60, w: 60, h: 60 },
-    { x: cx + 60, y: cy + 60, w: 60, h: 60 },
-    { x: 600, y: 600, w: 80, h: 50 },
-    { x: W - 680, y: 600, w: 80, h: 50 },
-    { x: 600, y: H - 650, w: 80, h: 50 },
-    { x: W - 680, y: H - 650, w: 80, h: 50 },
-  ];
-
-  crates.forEach((c, idx) => {
-    walls.push({ id: `slum-crate-${idx}`, x: c.x, y: c.y, width: c.w, height: c.h, type: 'crate' });
-  });
-
-  // Plentiful Canopies / Smoke Stacks for concealment
   const bushes: Bush[] = [
-    { id: 'slum-b1', x: cx - 220, y: cy - 80, radius: 70 },
-    { id: 'slum-b2', x: cx + 220, y: cy + 80, radius: 70 },
-    { id: 'slum-b3', x: cx, y: cy - 240, radius: 65 },
-    { id: 'slum-b4', x: cx, y: cy + 240, radius: 65 },
-    { id: 'slum-b5', x: 450, y: 450, radius: 75 },
-    { id: 'slum-b6', x: W - 450, y: 450, radius: 75 },
-    { id: 'slum-b7', x: 450, y: H - 450, radius: 75 },
-    { id: 'slum-b8', x: W - 450, y: H - 450, radius: 75 },
+    ...quadSpots([bush('adire-a', 480, 490, 60), bush('adire-b', 960, 700, 70)]),
+    bush('adire-n', CX, CY - 330, 65),
+    bush('adire-s', CX, CY + 330, 65),
   ];
 
   const pickups: Pickup[] = [
-    { id: 'slum-p-speed', type: 'speed_boost', x: cx, y: cy, amount: 1 },
-    { id: 'slum-p-hp1', type: 'health', x: cx - 400, y: cy, amount: 350 },
-    { id: 'slum-p-hp2', type: 'health', x: cx + 400, y: cy, amount: 350 },
-    { id: 'slum-p-arm1', type: 'armor', x: cx, y: cy - 450, amount: 300 },
-    { id: 'slum-p-arm2', type: 'armor', x: cx, y: cy + 450, amount: 300 },
-    { id: 'slum-p-ammo1', type: 'ammo', x: 350, y: 350, amount: 40 },
-    { id: 'slum-p-ammo2', type: 'ammo', x: W - 350, y: 350, amount: 40 },
-    { id: 'slum-p-ammo3', type: 'ammo', x: 350, y: H - 350, amount: 40 },
-    { id: 'slum-p-ammo4', type: 'ammo', x: W - 350, y: H - 350, amount: 40 },
-    { id: 'slum-p-turret', type: 'turret', x: cx - 200, y: cy - 100, amount: 1 },
-    { id: 'slum-p-grenade', type: 'grenade', x: cx + 200, y: cy + 100, amount: 2 },
+    pickup('p-speed', 'speed_boost', CX, CY - 110, 1),
+    pickup('p-core', 'damage_boost', CX, CY + 110, 1),
+    pickup('p-turret', 'turret', CX - 110, CY, 1),
+    pickup('p-grenade', 'grenade', CX + 110, CY, 2),
+    ...quadSpots([pickup('p-hp', 'health', 470, 650, 350)]),
+    ...quadSpots([pickup('p-ammo', 'ammo', 745, 650, 40)]),
+    ...quadSpots([pickup('p-armor', 'armor', 980, 900, 300)]),
   ];
 
   const spawnPoints = [
@@ -358,88 +423,76 @@ function generateNeonSlumsMap(): { walls: Wall[]; bushes: Bush[]; pickups: Picku
     { x: W - 240, y: 240 },
     { x: 240, y: H - 240 },
     { x: W - 240, y: H - 240 },
-    { x: cx, y: 200 },
-    { x: cx, y: H - 200 },
-    { x: 200, y: cy },
-    { x: W - 200, y: cy },
+    { x: CX, y: 200 },
+    { x: CX, y: H - 200 },
+    { x: 200, y: CY },
+    { x: W - 200, y: CY },
   ];
 
-  return { walls, bushes, pickups, spawnPoints };
+  return { walls: toWalls(p, rects), bushes, pickups, spawnPoints };
 }
 
-// 4. DESERT OUTPOST: Sunken Temple Ruins & Long Sightlines
-function generateDesertOutpostMap(): { walls: Wall[]; bushes: Bush[]; pickups: Pickup[]; spawnPoints: { x: number; y: number }[] } {
-  const W = MAP_CONFIG.width;
-  const H = MAP_CONFIG.height;
-  const walls: Wall[] = [];
-  const wallThick = 40;
+// ---------------------------------------------------------------------------
+// 4. OYO-ILE (desert-outpost) — old Oyo
+//    A broken square of city wall with gates at the four compass points, a
+//    colonnaded palace court and throne dais in the middle, ruined granaries
+//    in the diagonals. Wide open ground outside the wall for long shots.
+// ---------------------------------------------------------------------------
+function generateOyoIleMap(): MapBundle {
+  const p = 'oyo';
+  const rects: Rect[] = [];
 
-  walls.push({ id: 'b-top', x: 0, y: 0, width: W, height: wallThick, type: 'wall' });
-  walls.push({ id: 'b-bottom', x: 0, y: H - wallThick, width: W, height: wallThick, type: 'wall' });
-  walls.push({ id: 'b-left', x: 0, y: 0, width: wallThick, height: H, type: 'wall' });
-  walls.push({ id: 'b-right', x: W - wallThick, y: 0, width: wallThick, height: H, type: 'wall' });
+  // City wall: north side is two segments with a 260px gate; rotated for the other three
+  rects.push(
+    ...radialRects([
+      { id: 'cwall-a', x: CX - 680, y: CY - 880, w: 550, h: 36 },
+      { id: 'cwall-b', x: CX + 130, y: CY - 880, w: 550, h: 36 },
+    ])
+  );
 
-  const cx = W / 2;
-  const cy = H / 2;
-
-  // Central Sunken Altar (open square with stone column perimeter)
-  const columns = [
-    { x: cx - 200, y: cy - 200 },
-    { x: cx - 70, y: cy - 200 },
-    { x: cx + 70, y: cy - 200 },
-    { x: cx + 200, y: cy - 200 },
-
-    { x: cx - 200, y: cy + 200 },
-    { x: cx - 70, y: cy + 200 },
-    { x: cx + 70, y: cy + 200 },
-    { x: cx + 200, y: cy + 200 },
-
-    { x: cx - 200, y: cy - 70 },
-    { x: cx - 200, y: cy + 70 },
-    { x: cx + 200, y: cy - 70 },
-    { x: cx + 200, y: cy + 70 },
+  // Palace court colonnade (12 columns) and throne dais
+  const cols = [
+    [-200, -200], [-70, -200], [70, -200], [200, -200],
+    [-200, 200], [-70, 200], [70, 200], [200, 200],
+    [-200, -70], [-200, 70], [200, -70], [200, 70],
   ];
-
-  columns.forEach((col, idx) => {
-    walls.push({ id: `altar-col-${idx}`, x: col.x - 22, y: col.y - 22, width: 44, height: 44, type: 'pillar' });
+  cols.forEach(([dx, dy], i) => {
+    rects.push({ id: `col-${i}`, x: CX + dx - 22, y: CY + dy - 22, w: 44, h: 44, type: 'pillar' });
   });
+  rects.push({ id: 'throne', x: CX - 70, y: CY - 170, w: 140, h: 60, type: 'crate' });
 
-  // Long Perimeter Ruins
-  walls.push({ id: 'ruin-nw', x: 450, y: 400, width: 420, height: 36, type: 'wall' });
-  walls.push({ id: 'ruin-ne', x: W - 870, y: 400, width: 420, height: 36, type: 'wall' });
-  walls.push({ id: 'ruin-sw', x: 450, y: H - 436, width: 420, height: 36, type: 'wall' });
-  walls.push({ id: 'ruin-se', x: W - 870, y: H - 436, width: 420, height: 36, type: 'wall' });
+  // Ruined granaries in the diagonals (north-west base, rotated)
+  rects.push(
+    ...radialRects([
+      { id: 'ruin-a', x: 560, y: 720, w: 200, h: 36 },
+      { id: 'ruin-b', x: 560, y: 720, w: 36, h: 160 },
+      { id: 'granary', x: 700, y: 800, w: 70, h: 70, type: 'crate' },
+      { id: 'stump', x: 850, y: 640, w: 50, h: 50, type: 'pillar' },
+    ])
+  );
+  // Lone cover outside each gate
+  rects.push(...radialRects([{ id: 'gate-block', x: CX - 60, y: 232, w: 120, h: 56, type: 'crate' }]));
 
-  // Stone Slabs / Ancient Cover
-  walls.push({ id: 'slab-1', x: cx - 550, y: cy - 30, width: 140, height: 60, type: 'crate' });
-  walls.push({ id: 'slab-2', x: cx + 410, y: cy - 30, width: 140, height: 60, type: 'crate' });
-  walls.push({ id: 'slab-3', x: cx - 30, y: cy - 550, width: 60, height: 140, type: 'crate' });
-  walls.push({ id: 'slab-4', x: cx - 30, y: cy + 410, width: 60, height: 140, type: 'crate' });
-
-  // Desert Oases & Cacti
   const bushes: Bush[] = [
-    { id: 'oasis-1', x: 350, y: cy, radius: 85 },
-    { id: 'oasis-2', x: W - 350, y: cy, radius: 85 },
-    { id: 'oasis-3', x: cx, y: 350, radius: 85 },
-    { id: 'oasis-4', x: cx, y: H - 350, radius: 85 },
-    { id: 'oasis-c1', x: cx - 350, y: cy - 350, radius: 65 },
-    { id: 'oasis-c2', x: cx + 350, y: cy - 350, radius: 65 },
-    { id: 'oasis-c3', x: cx - 350, y: cy + 350, radius: 65 },
-    { id: 'oasis-c4', x: cx + 350, y: cy + 350, radius: 65 },
+    bush('grass-w', 370, CY, 85),
+    bush('grass-e', W - 370, CY, 85),
+    bush('grass-n', CX, 370, 85),
+    bush('grass-s', CX, H - 370, 85),
+    bush('grass-nw', CX - 350, CY - 350, 65),
+    bush('grass-ne', CX + 350, CY - 350, 65),
+    bush('grass-sw', CX - 350, CY + 350, 65),
+    bush('grass-se', CX + 350, CY + 350, 65),
   ];
 
   const pickups: Pickup[] = [
-    { id: 'd-p-boost', type: 'damage_boost', x: cx, y: cy, amount: 1 },
-    { id: 'd-p-hp1', type: 'health', x: 350, y: 350, amount: 400 },
-    { id: 'd-p-hp2', type: 'health', x: W - 350, y: 350, amount: 400 },
-    { id: 'd-p-hp3', type: 'health', x: 350, y: H - 350, amount: 400 },
-    { id: 'd-p-hp4', type: 'health', x: W - 350, y: H - 350, amount: 400 },
-    { id: 'd-p-ammo1', type: 'ammo', x: cx - 450, y: cy, amount: 45 },
-    { id: 'd-p-ammo2', type: 'ammo', x: cx + 450, y: cy, amount: 45 },
-    { id: 'd-p-armor1', type: 'armor', x: cx, y: cy - 400, amount: 350 },
-    { id: 'd-p-armor2', type: 'armor', x: cx, y: cy + 400, amount: 350 },
-    { id: 'd-p-turret', type: 'turret', x: cx - 180, y: cy - 180, amount: 1 },
-    { id: 'd-p-grenade', type: 'grenade', x: cx + 180, y: cy + 180, amount: 2 },
+    pickup('p-core', 'damage_boost', CX, CY, 1),
+    ...quadSpots([pickup('p-hp', 'health', 350, 350, 400)]),
+    pickup('p-ammo-w', 'ammo', CX - 450, CY, 45),
+    pickup('p-ammo-e', 'ammo', CX + 450, CY, 45),
+    pickup('p-armor-n', 'armor', CX, CY - 400, 350),
+    pickup('p-armor-s', 'armor', CX, CY + 400, 350),
+    pickup('p-turret', 'turret', CX - 120, CY - 120, 1),
+    pickup('p-grenade', 'grenade', CX + 120, CY + 120, 2),
   ];
 
   const spawnPoints = [
@@ -447,12 +500,11 @@ function generateDesertOutpostMap(): { walls: Wall[]; bushes: Bush[]; pickups: P
     { x: W - 220, y: 220 },
     { x: 220, y: H - 220 },
     { x: W - 220, y: H - 220 },
-    { x: cx, y: 240 },
-    { x: cx, y: H - 240 },
-    { x: 240, y: cy },
-    { x: W - 240, y: cy },
+    { x: CX, y: 200 },
+    { x: CX, y: H - 200 },
+    { x: 200, y: CY },
+    { x: W - 200, y: CY },
   ];
 
-  return { walls, bushes, pickups, spawnPoints };
+  return { walls: toWalls(p, rects), bushes, pickups, spawnPoints };
 }
-

@@ -23,6 +23,7 @@ import {
   verifySessionToken,
   sanitizeProfileForClient,
   syncMmoBattleOutcome,
+  checkDatabaseHealth,
 } from './db';
 
 const VALID_HEROES: HeroId[] = ['sniper', 'shotgun', 'assault', 'marksman'];
@@ -125,14 +126,33 @@ function clearAuthFailures(ip: string, callsign: string) {
   failedAuthAttempts.delete(`${ip}:${callsign.toUpperCase()}`);
 }
 
-export function createApiApp(): express.Express {
+export interface CreateApiOptions {
+  listRooms?: () => any[];
+}
+
+export function createApiApp(options?: CreateApiOptions): express.Express {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
 
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/rooms', (_req, res) => {
+    const rooms = options?.listRooms ? options.listRooms() : [];
+    res.json({
+      success: true,
+      websocketSupported: !process.env.VERCEL,
+      rooms,
+    });
+  });
+
+  app.get('/api/health', async (_req, res) => {
+    const database = await checkDatabaseHealth();
     res.json({
       status: 'ok',
-      mode: 'single-player-mvp',
+      game: 'Oyeku Killzone 0',
+      developer: 'Irete Labs',
+      engine: 'OSE Engine',
+      mode: process.env.VERCEL ? 'serverless-async' : 'realtime-multiplayer',
+      websocketSupported: !process.env.VERCEL,
+      database,
       time: Date.now(),
     });
   });
@@ -185,7 +205,8 @@ export function createApiApp(): express.Express {
     try {
       const ip = getClientIp(req);
       const callsign = sanitizeCallsign(req.body?.callsign);
-      const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.slice(0, 32) : undefined;
+      const rawPasscode = req.body?.passcode ?? req.body?.pin;
+      const passcode = typeof rawPasscode === 'string' ? rawPasscode.slice(0, 32) : undefined;
 
       const limit = checkAuthAttemptAllowed(ip, callsign || 'empty');
       if (!limit.allowed) {
@@ -212,7 +233,8 @@ export function createApiApp(): express.Express {
     try {
       const ip = getClientIp(req);
       const callsign = sanitizeCallsign(req.body?.callsign);
-      const passcode = typeof req.body?.passcode === 'string' ? req.body.passcode.slice(0, 32) : undefined;
+      const rawPasscode = req.body?.passcode ?? req.body?.pin;
+      const passcode = typeof rawPasscode === 'string' ? rawPasscode.slice(0, 32) : undefined;
 
       const regLimit = checkRegistrationLimit(ip);
       if (!regLimit.allowed) {
@@ -513,6 +535,16 @@ export function createApiApp(): express.Express {
 
   app.use('/api', (_req, res) => {
     res.status(404).json({ success: false, error: 'API endpoint not found.' });
+  });
+
+  app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('[API Error]', err);
+    if (!res.headersSent) {
+      res.status(500).json({
+        success: false,
+        error: err?.message ? `Server error: ${err.message}` : 'Internal server error.',
+      });
+    }
   });
 
   return app;

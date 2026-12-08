@@ -1,10 +1,19 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import dotenv from 'dotenv';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import { LeaderboardData, LeaderboardEntry, HeroId, MmoSectorLiveState, MmoCommanderOccupant, MmoBounty } from '../src/types/game';
 import { INITIAL_LEADERBOARD_DATA } from '../src/game/leaderboardData';
 import { isBotPlayer } from '../src/game/botUtils';
+
+// Load local .env / .env.local if present (safe no-op in cloud environments)
+try {
+  dotenv.config({ path: path.resolve(process.cwd(), '.env.local'), quiet: true } as any);
+  dotenv.config({ quiet: true } as any);
+} catch {
+  // Ignore if .env files are absent
+}
 
 export interface PlayerProfile {
   callsign: string;
@@ -84,8 +93,49 @@ function normalizeRecoveryKey(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
 }
 
-const SESSION_SIGNING_SECRET =
-  process.env.AUTH_SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+function cleanEnvValue(raw?: string): string | undefined {
+  if (!raw || typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function resolveSupabaseUrl(): string | undefined {
+  const raw =
+    cleanEnvValue(process.env.SUPABASE_URL) ||
+    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_URL) ||
+    cleanEnvValue(process.env.VITE_SUPABASE_URL);
+  if (!raw) return undefined;
+
+  // If user accidentally pasted a Supabase Dashboard URL like https://supabase.com/dashboard/project/<ref>
+  const dashboardMatch = raw.match(/supabase\.com\/dashboard\/project\/([a-z0-9]+)/i);
+  if (dashboardMatch?.[1]) {
+    return `https://${dashboardMatch[1]}.supabase.co`;
+  }
+
+  try {
+    const parsed = new URL(raw);
+    return parsed.origin;
+  } catch {
+    return raw.replace(/\/+$/, '');
+  }
+}
+
+const EPHEMERAL_RUNTIME_SECRET = crypto.randomBytes(32).toString('hex');
+
+function getSessionSigningSecret(): string {
+  const explicit = cleanEnvValue(process.env.AUTH_SESSION_SECRET);
+  if (explicit) return explicit;
+  // Derive deterministic secret across Vercel serverless invocations from configured DB credentials
+  const url = resolveSupabaseUrl() || '';
+  const { key } = getSupabaseKeyInfo();
+  if (key || url) {
+    return crypto
+      .createHmac('sha256', 'oyeku-killzone-0-session-v1')
+      .update(`${url}|${key || ''}`)
+      .digest('hex');
+  }
+  return EPHEMERAL_RUNTIME_SECRET;
+}
 
 export function signSessionToken(callsign: string): string {
   const now = Date.now();
@@ -96,7 +146,7 @@ export function signSessionToken(callsign: string): string {
   };
   const payloadB64 = Buffer.from(JSON.stringify(payload)).toString('base64url');
   const sigB64 = crypto
-    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .createHmac('sha256', getSessionSigningSecret())
     .update(payloadB64)
     .digest('base64url');
   return `${payloadB64}.${sigB64}`;
@@ -110,7 +160,7 @@ export function verifySessionToken(token?: string | null): { callsign: string } 
   if (!payloadB64 || !sigB64) return null;
 
   const expectedSig = crypto
-    .createHmac('sha256', SESSION_SIGNING_SECRET)
+    .createHmac('sha256', getSessionSigningSecret())
     .update(payloadB64)
     .digest('base64url');
 
@@ -196,41 +246,153 @@ try {
 
 // Supabase lazy client
 let supabaseClient: SupabaseClient | null = null;
+let lastSupabaseUrl: string | undefined;
+let lastSupabaseKey: string | undefined;
 let isSupabaseConfigured = false;
+let lastSupabaseInitError: string | null = null;
 
 export function getSupabaseKeyInfo(): { key: string | undefined; keyType: 'service_role' | 'anon' | 'custom' | 'none' } {
-  if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
-    return { key: process.env.SUPABASE_SERVICE_ROLE_KEY, keyType: 'service_role' };
+  const serviceRole = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY) || cleanEnvValue(process.env.SUPABASE_SERVICE_KEY);
+  if (serviceRole) {
+    return { key: serviceRole, keyType: 'service_role' };
   }
-  if (process.env.SUPABASE_KEY) {
-    return { key: process.env.SUPABASE_KEY, keyType: 'custom' };
+  const customKey = cleanEnvValue(process.env.SUPABASE_KEY);
+  if (customKey) {
+    return { key: customKey, keyType: 'custom' };
   }
-  if (process.env.SUPABASE_ANON_KEY) {
-    return { key: process.env.SUPABASE_ANON_KEY, keyType: 'anon' };
+  const anonKey =
+    cleanEnvValue(process.env.SUPABASE_ANON_KEY) ||
+    cleanEnvValue(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
+    cleanEnvValue(process.env.VITE_SUPABASE_ANON_KEY);
+  if (anonKey) {
+    return { key: anonKey, keyType: 'anon' };
   }
   return { key: undefined, keyType: 'none' };
 }
 
 export function initSupabase(): SupabaseClient | null {
-  const url = process.env.SUPABASE_URL;
+  const url = resolveSupabaseUrl();
   const { key, keyType } = getSupabaseKeyInfo();
 
   if (url && key) {
-    if (!supabaseClient) {
+    if (!/^https?:\/\//i.test(url)) {
+      isSupabaseConfigured = false;
+      lastSupabaseInitError = 'SUPABASE_URL must start with https:// or http://';
+      return null;
+    }
+
+    // Re-initialize only if env vars changed or client hasn't been created yet
+    if (!supabaseClient || url !== lastSupabaseUrl || key !== lastSupabaseKey) {
       try {
         supabaseClient = createClient(url, key, {
           auth: { persistSession: false },
         });
+        lastSupabaseUrl = url;
+        lastSupabaseKey = key;
         isSupabaseConfigured = true;
+        lastSupabaseInitError = null;
         console.log(`[Database] Supabase client initialized with ${keyType.toUpperCase()} key.`);
-      } catch (err) {
+      } catch (err: any) {
+        isSupabaseConfigured = false;
+        lastSupabaseInitError = err?.message || 'Failed to initialize Supabase client.';
         console.error('[Database] Failed to initialize Supabase client:', err);
       }
     }
   } else {
     isSupabaseConfigured = false;
+    supabaseClient = null;
+    if (!url && !key) {
+      lastSupabaseInitError = 'Missing SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_ANON_KEY).';
+    } else if (!url) {
+      lastSupabaseInitError = 'Missing SUPABASE_URL environment variable.';
+    } else {
+      lastSupabaseInitError = 'Missing SUPABASE_SERVICE_ROLE_KEY or SUPABASE_ANON_KEY environment variable.';
+    }
   }
   return supabaseClient;
+}
+
+export async function checkDatabaseHealth(): Promise<{
+  configured: boolean;
+  connected: boolean;
+  keyType: 'service_role' | 'anon' | 'custom' | 'none';
+  hasSessionSecret: boolean;
+  error: string | null;
+}> {
+  const { keyType } = getSupabaseKeyInfo();
+  const sb = initSupabase();
+  const hasSessionSecret = Boolean(cleanEnvValue(process.env.AUTH_SESSION_SECRET));
+
+  if (!sb) {
+    return {
+      configured: false,
+      connected: false,
+      keyType,
+      hasSessionSecret,
+      error: lastSupabaseInitError || 'Supabase environment variables are not set.',
+    };
+  }
+
+  const url = resolveSupabaseUrl();
+  let host: string | null = null;
+  if (url) {
+    try {
+      host = new URL(url).hostname;
+    } catch {
+      host = null;
+    }
+  }
+
+  try {
+    const { error } = await sb.from('player_profiles').select('callsign, passcode_hash').limit(1);
+    if (error) {
+      const code = (error as any).code || '';
+      const msg = error.message || 'Database query error';
+      const details = typeof (error as any).details === 'string' && (error as any).details.trim() ? ` — ${(error as any).details.trim()}` : '';
+      if (msg.includes('passcode_hash') || code === '42703' || code === 'PGRST204') {
+        return {
+          configured: true,
+          connected: true,
+          keyType,
+          hasSessionSecret,
+          error: "Table 'player_profiles' is missing column 'passcode_hash'. Run: ALTER TABLE public.player_profiles ADD COLUMN IF NOT EXISTS passcode_hash TEXT;",
+        };
+      }
+      if (code === '42P01' || code === 'PGRST205') {
+        return {
+          configured: true,
+          connected: true,
+          keyType,
+          hasSessionSecret,
+          error: "Table 'player_profiles' not found in Supabase. Create it or run the Oyeku Killzone 0 schema SQL.",
+        };
+      }
+      return {
+        configured: true,
+        connected: false,
+        keyType,
+        hasSessionSecret,
+        error: `Supabase query failed (${code || 'error'}${host ? ` @ ${host}` : ''}): ${msg}${details}`,
+      };
+    }
+
+    return {
+      configured: true,
+      connected: true,
+      keyType,
+      hasSessionSecret,
+      error: null,
+    };
+  } catch (err: any) {
+    const causeMsg = err?.cause?.code || err?.cause?.message || '';
+    return {
+      configured: isSupabaseConfigured,
+      connected: false,
+      keyType,
+      hasSessionSecret,
+      error: `${err?.message || 'Unable to reach Supabase host.'}${causeMsg ? ` (${causeMsg})` : ''}${host ? ` [${host}]` : ''}`,
+    };
+  }
 }
 
 // In-memory caches for high-performance tick access
@@ -295,12 +457,15 @@ function persistLeaderboardToDisk() {
   }
 }
 
+let lastSupabaseLookupError: string | null = null;
+
 /**
  * Fetch an existing saved profile if one exists (without creating a blank persisted record).
  */
 export async function findExistingProfile(callsign: string): Promise<PlayerProfile | null> {
   const key = (callsign || '').trim().toLowerCase();
   if (!key) return null;
+  lastSupabaseLookupError = null;
 
   const sb = initSupabase();
   if (sb) {
@@ -311,7 +476,10 @@ export async function findExistingProfile(callsign: string): Promise<PlayerProfi
         .eq('callsign', key)
         .maybeSingle();
 
-      if (!error && data) {
+      if (error) {
+        lastSupabaseLookupError = error.message || 'Supabase query error';
+        console.warn('[Database] Profile lookup query error:', lastSupabaseLookupError);
+      } else if (data) {
         const profile: PlayerProfile = {
           callsign: data.callsign,
           tokens: data.tokens ?? 500,
@@ -329,8 +497,9 @@ export async function findExistingProfile(callsign: string): Promise<PlayerProfi
         playerProfilesCache.set(key, profile);
         return profile;
       }
-    } catch (err) {
-      console.warn('[Database] Profile lookup error:', err);
+    } catch (err: any) {
+      lastSupabaseLookupError = err?.message || 'Unable to reach Supabase host.';
+      console.warn('[Database] Profile lookup error:', lastSupabaseLookupError);
     }
   }
 
@@ -1569,7 +1738,9 @@ export async function recordSector8MatchScore(entry: {
   }
 }
 
-export async function persistProfileCredentials(profile: PlayerProfile): Promise<void> {
+export async function persistProfileCredentials(
+  profile: PlayerProfile
+): Promise<{ ok: boolean; error?: string }> {
   const key = profile.callsign.trim().toLowerCase();
   playerProfilesCache.set(key, profile);
   persistProfilesToDisk();
@@ -1577,7 +1748,7 @@ export async function persistProfileCredentials(profile: PlayerProfile): Promise
   const sb = initSupabase();
   if (sb) {
     try {
-      await sb.from('player_profiles').upsert(
+      const { error } = await sb.from('player_profiles').upsert(
         {
           callsign: key,
           tokens: profile.tokens,
@@ -1594,10 +1765,36 @@ export async function persistProfileCredentials(profile: PlayerProfile): Promise
         },
         { onConflict: 'callsign' }
       );
-    } catch (err) {
+
+      if (error) {
+        const msg = error.message || 'Database write rejected';
+        const code = (error as any).code || '';
+        const details = typeof (error as any).details === 'string' && (error as any).details.trim() ? ` — ${(error as any).details.trim()}` : '';
+        console.warn(`[Database] Supabase player_profiles upsert error (${code}): ${msg}${details}`);
+        if (msg.includes('passcode_hash') || code === '42703' || code === 'PGRST204') {
+          return {
+            ok: false,
+            error: "Database is missing 'passcode_hash' column on 'player_profiles'. Run: ALTER TABLE public.player_profiles ADD COLUMN IF NOT EXISTS passcode_hash TEXT;",
+          };
+        }
+        if (code === '42501' || msg.toLowerCase().includes('row-level security')) {
+          return {
+            ok: false,
+            error: 'Supabase Row-Level Security blocked saving profile. Add SUPABASE_SERVICE_ROLE_KEY or enable RLS write policy on player_profiles.',
+          };
+        }
+        return { ok: false, error: `Database error (${code || 'write'}): ${msg}${details}` };
+      }
+    } catch (err: any) {
+      const causeMsg = err?.cause?.code || err?.cause?.message || '';
       console.warn('[Database] Could not sync authenticated profile:', err);
+      return {
+        ok: false,
+        error: `${err?.message || 'Network error reaching Supabase database.'}${causeMsg ? ` (${causeMsg})` : ''}`,
+      };
     }
   }
+  return { ok: true };
 }
 
 /**
@@ -1664,7 +1861,13 @@ export async function registerOperative(
         updatedAt: Date.now(),
       };
 
-  await persistProfileCredentials(profile);
+  const saved = await persistProfileCredentials(profile);
+  if (!saved.ok && process.env.VERCEL) {
+    return {
+      success: false,
+      error: saved.error || 'Unable to save operative credentials to database.',
+    };
+  }
   const token = signSessionToken(check.callsign);
 
   return {
@@ -1701,6 +1904,12 @@ export async function loginOperative(
 
   const profile = await findExistingProfile(check.callsign);
   if (!profile) {
+    if (lastSupabaseLookupError && process.env.VERCEL) {
+      return {
+        success: false,
+        error: `Database connection error (${lastSupabaseLookupError}). Verify SUPABASE_URL & SUPABASE_SERVICE_ROLE_KEY in environment variables.`,
+      };
+    }
     return {
       success: false,
       error: `Operative [${check.callsign}] not found. Switch to "Create Operative" to claim this callsign.`,

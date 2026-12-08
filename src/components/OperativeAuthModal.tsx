@@ -56,6 +56,7 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
   const [copiedKey, setCopiedKey] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [dbWarning, setDbWarning] = useState<string | null>(null);
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
 
   useEffect(() => {
@@ -64,6 +65,24 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
     setPasscodeInput('');
     setConfirmPasscodeInput('');
     setRecoveryKeyInput('');
+
+    fetch('/api/health')
+      .then((res) => res.text())
+      .then((txt) => {
+        try {
+          const health = JSON.parse(txt);
+          if (health?.database?.error) {
+            setDbWarning(health.database.error);
+          } else {
+            setDbWarning(null);
+          }
+        } catch {
+          setDbWarning(null);
+        }
+      })
+      .catch(() => {
+        setDbWarning('Unable to reach game API server.');
+      });
 
     if (authenticatedCallsign) {
       setCallsignInput(authenticatedCallsign);
@@ -146,7 +165,21 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = null;
+      }
+
+      if (!data) {
+        setFeedback({
+          type: 'error',
+          message: `Auth server returned HTTP ${res.status}. Verify /api routes and environment variables.`,
+        });
+        return;
+      }
 
       if (data.success && data.profile) {
         const verifiedName = data.profile.callsign.toUpperCase();
@@ -174,11 +207,16 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
       } else {
         setFeedback({
           type: 'error',
-          message: data.error || 'Authentication failed. Check your callsign and PIN.',
+          message: data.error || `Authentication failed (HTTP ${res.status}). Check your callsign and PIN.`,
         });
       }
-    } catch {
-      setFeedback({ type: 'error', message: 'Network error while verifying operative credentials.' });
+    } catch (err: any) {
+      setFeedback({
+        type: 'error',
+        message: err?.message
+          ? `Connection error: ${err.message}`
+          : 'Unable to reach /api/auth service. Check your server and connection.',
+      });
     } finally {
       setIsLoading(false);
     }
@@ -204,10 +242,10 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 select-none">
-      <div className="bg-[#090e18] border border-slate-700/80 rounded-xl max-w-xl w-full flex flex-col max-h-[90vh] shadow-[0_0_50px_rgba(0,0,0,0.85)] text-white overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-5">
+      <div className="bg-[#090e18] border border-slate-700/80 rounded-xl max-w-xl w-full flex flex-col max-h-[90dvh] shadow-[0_0_50px_rgba(0,0,0,0.85)] text-white overflow-hidden">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-800 bg-slate-950/80 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-slate-800 bg-slate-950/80 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-lg bg-sky-500/10 border border-sky-500/40 flex items-center justify-center text-sky-400">
               <Shield className="w-5 h-5" />
@@ -233,14 +271,27 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            className="p-2 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
             title="Close"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div
+          className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain p-5 space-y-4"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
+          {dbWarning && (
+            <div className="p-3 rounded-lg border border-amber-500/60 bg-amber-950/50 text-amber-200 text-xs font-mono flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+              <div>
+                <div className="font-bold text-amber-300 uppercase">Database Diagnostic</div>
+                <div className="mt-0.5 leading-relaxed">{dbWarning}</div>
+              </div>
+            </div>
+          )}
+
           {/* Plain-language explanation */}
           <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 text-[11px] font-mono text-slate-300 leading-relaxed space-y-1">
             <div className="text-sky-400 font-bold uppercase flex items-center gap-1.5">

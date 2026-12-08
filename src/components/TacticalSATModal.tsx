@@ -84,30 +84,30 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 select-none animate-in fade-in duration-150">
-      <div className="bg-[#0a0f1d] border-2 border-sky-500/60 rounded-xl max-w-2xl w-full flex flex-col max-h-[90vh] shadow-[0_0_50px_rgba(56,189,248,0.35)] text-white overflow-hidden">
+    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 touch-pan-y overscroll-contain animate-in fade-in duration-150">
+      <div className="bg-[#0a0f1d] border-2 border-sky-500/60 rounded-xl max-w-2xl w-full flex flex-col max-h-[90dvh] shadow-[0_0_50px_rgba(56,189,248,0.35)] text-white overflow-hidden">
         {/* Terminal Header */}
-        <div className="px-5 py-3.5 border-b border-sky-500/30 bg-slate-950/90 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-sky-500/20 border border-sky-400 flex items-center justify-center text-sky-400 animate-pulse">
+        <div className="px-4 sm:px-5 py-3.5 border-b border-sky-500/30 bg-slate-950/90 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-lg bg-sky-500/20 border border-sky-400 flex items-center justify-center text-sky-400 animate-pulse shrink-0">
               <Radio className="w-5 h-5" />
             </div>
-            <div>
-              <div className="text-[10px] font-mono uppercase tracking-widest text-sky-400 font-bold flex items-center gap-2">
-                <span>TACTICAL SAT // SITUATIONAL AWARENESS TERMINAL</span>
-                <span className="px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 text-[9px]">
+            <div className="min-w-0">
+              <div className="text-[10px] font-mono uppercase tracking-widest text-sky-400 font-bold flex items-center gap-2 truncate">
+                <span>TACTICAL SAT // PAUSE TERMINAL</span>
+                <span className="px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 text-[9px] shrink-0">
                   SECTOR {sectorNumber}
                 </span>
               </div>
-              <h2 className="text-lg sm:text-xl font-black italic tracking-wide uppercase font-mono text-white">
-                TACTICAL PAUSE & RECON HUB
+              <h2 className="text-base sm:text-xl font-black italic tracking-wide uppercase font-mono text-white truncate">
+                TACTICAL PAUSE &amp; RECON HUB
               </h2>
             </div>
           </div>
 
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-400 hover:text-white transition-colors cursor-pointer"
+            className="min-w-[44px] min-h-[44px] p-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors cursor-pointer flex items-center justify-center shrink-0"
             title="Resume Combat (ESC)"
           >
             <X className="w-5 h-5" />
@@ -115,7 +115,10 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
         </div>
 
         {/* SAT Main Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4 font-mono text-xs">
+        <div
+          className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain p-4 sm:p-5 space-y-4 font-mono text-xs"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
           {/* Top Intel Banner: Clean Screen Behavioral Notice */}
           <div className="bg-sky-950/40 border border-sky-500/40 rounded-lg p-3 flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
@@ -334,8 +337,8 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
         </div>
 
         {/* SAT Footer Controls */}
-        <div className="px-5 py-3 border-t border-slate-800 bg-slate-950/90 flex items-center justify-between">
-          <div className="text-[10px] font-mono text-slate-500 flex items-center gap-2">
+        <div className="px-4 sm:px-5 py-3 border-t border-slate-800 bg-slate-950/90 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div className="text-[10px] font-mono text-slate-500 hidden sm:flex items-center gap-2">
             <span>Engine: <strong className="text-emerald-400">OSE Engine</strong> · Irete Labs</span>
             <span>•</span>
             <span>Press <kbd className="px-1 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">ESC</kbd> or <kbd className="px-1 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">P</kbd> to resume</span>
@@ -343,9 +346,9 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
 
           <button
             onClick={onClose}
-            className="px-5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-black font-mono font-black text-xs uppercase tracking-wider transition-all shadow-md cursor-pointer"
+            className="w-full sm:w-auto min-h-[44px] px-5 py-2.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-black font-mono font-black text-xs uppercase tracking-wider transition-all shadow-md cursor-pointer"
           >
-            RESUME COMBAT (ESC)
+            RESUME COMBAT
           </button>
         </div>
       </div>

@@ -183,8 +183,8 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md select-none pointer-events-auto animate-fadeIn">
-      <div className="w-full max-w-4xl bg-[#090e1b] border border-slate-700/80 rounded-2xl shadow-[0_0_50px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-md touch-pan-y overscroll-contain pointer-events-auto animate-fadeIn">
+      <div className="w-full max-w-4xl bg-[#090e1b] border border-slate-700/80 rounded-2xl shadow-[0_0_50px_rgba(0,0,0,0.9)] overflow-hidden flex flex-col max-h-[90dvh]">
         {/* Header */}
         <div className="bg-slate-900/95 border-b border-slate-800 p-4 sm:p-5 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -226,7 +226,10 @@ export const ScoreboardModal: React.FC<ScoreboardModalProps> = ({
         </div>
 
         {/* Content Area */}
-        <div className="overflow-y-auto p-4 sm:p-6 space-y-6">
+        <div
+          className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain p-4 sm:p-6 space-y-6"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
           {gameMode === 'tdm' ? (
             /* TEAM DEATHMATCH DUAL-SQUAD VIEW */
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

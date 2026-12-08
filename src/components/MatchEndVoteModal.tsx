@@ -57,9 +57,10 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
   return (
     <div
       id="match-end-vote-modal"
-      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 overflow-y-auto font-sans select-none animate-fade-in"
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto touch-pan-y overscroll-contain font-sans animate-fade-in"
+      style={{ WebkitOverflowScrolling: 'touch' }}
     >
-      <div className="bg-slate-950/95 border border-amber-500/50 rounded-2xl w-full max-w-3xl p-6 sm:p-8 shadow-[0_0_60px_rgba(245,158,11,0.3)] relative overflow-hidden backdrop-blur-xl my-auto">
+      <div className="bg-slate-950/95 border border-amber-500/50 rounded-2xl w-full max-w-3xl max-h-[92dvh] overflow-y-auto touch-pan-y overscroll-contain p-5 sm:p-8 shadow-[0_0_60px_rgba(245,158,11,0.3)] relative backdrop-blur-xl my-auto">
         <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-500 via-sky-400 to-emerald-400 shadow-[0_0_15px_rgba(245,158,11,0.8)]" />
 
         {/* Header Outcome */}

@@ -1,0 +1,1313 @@
+import type { Bush, HeroId, Wall } from '../types/game';
+import { MAP_CONFIG } from './constants';
+
+/**
+ * Terrain themes and top-down operatives for Oyeku Killzone 0.
+ * Pure canvas drawing, no state. canvasRenderer calls into this file.
+ */
+
+const TAU = Math.PI * 2;
+
+// ---------------------------------------------------------------------------
+// Themes
+// ---------------------------------------------------------------------------
+
+export type ThemeId = 'omj' | 'ibj' | 'ojo' | 'oyo';
+
+/** mapData.ts prefixes every wall id with the arena code; read it off the first wall. */
+export function detectTheme(walls: Wall[]): ThemeId {
+  const prefix = walls.length ? walls[0].id.split('-')[0] : '';
+  return prefix === 'ibj' || prefix === 'ojo' || prefix === 'oyo' ? prefix : 'omj';
+}
+
+interface Palette {
+  floor: string;
+  wall: string;
+  wallTop: string;
+  edge: string;
+  accent: string;
+}
+
+const PALETTE: Record<ThemeId, Palette> = {
+  omj: { floor: '#24160d', wall: '#5a3d2a', wallTop: '#8a6446', edge: '#2a1a10', accent: '#d9b26a' },
+  ibj: { floor: '#0e1118', wall: '#2b303c', wallTop: '#505769', edge: '#0a0c12', accent: '#7aa2ff' },
+  ojo: { floor: '#17101f', wall: '#3a2a22', wallTop: '#6b4e3d', edge: '#0d0810', accent: '#f59e0b' },
+  oyo: { floor: '#4a2616', wall: '#8a5a3c', wallTop: '#c18a5a', edge: '#2b150c', accent: '#e8b36a' },
+};
+
+/** Cheap deterministic noise in [0,1). Keeps textures stable between frames. */
+const hash = (x: number, y: number): number => {
+  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+  return s - Math.floor(s);
+};
+
+// ---------------------------------------------------------------------------
+// Floors
+// ---------------------------------------------------------------------------
+
+export function drawThemedFloor(
+  ctx: CanvasRenderingContext2D,
+  theme: ThemeId,
+  camX: number,
+  camY: number,
+  sw: number,
+  sh: number
+) {
+  const W = MAP_CONFIG.width;
+  const H = MAP_CONFIG.height;
+  ctx.fillStyle = PALETTE[theme].floor;
+  ctx.fillRect(camX - 10, camY - 10, sw + 20, sh + 20);
+
+  const x0 = Math.max(0, camX);
+  const x1 = Math.min(W, camX + sw);
+  const y0 = Math.max(0, camY);
+  const y1 = Math.min(H, camY + sh);
+  if (x1 <= x0 || y1 <= y0) return;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0, y0, x1 - x0, y1 - y0);
+  ctx.clip();
+  if (theme === 'omj') floorWood(ctx, x0, y0, x1, y1);
+  else if (theme === 'ibj') floorStone(ctx, x0, y0, x1, y1);
+  else if (theme === 'ojo') floorMarket(ctx, x0, y0, x1, y1);
+  else floorLaterite(ctx, x0, y0, x1, y1);
+  ctx.restore();
+}
+
+/** Eight-bar Odu mark in divination dust. Oyeku Meji is every bar doubled: II II over four rows. */
+function drawOduMark(ctx: CanvasRenderingContext2D, cx: number, cy: number, unit: number, color: string, alpha: number) {
+  ctx.save();
+  ctx.fillStyle = color;
+  ctx.globalAlpha = alpha;
+  for (const col of [-1, 1]) {
+    for (let row = 0; row < 4; row++) {
+      const x = cx + col * unit * 1.7;
+      const y = cy + (row - 1.5) * unit * 1.6;
+      ctx.fillRect(x - unit * 0.5, y - unit * 0.45, unit * 0.3, unit * 0.9);
+      ctx.fillRect(x + unit * 0.2, y - unit * 0.45, unit * 0.3, unit * 0.9);
+    }
+  }
+  ctx.restore();
+}
+
+function floorWood(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number) {
+  const plank = 100;
+  for (let y = Math.floor(y0 / plank) * plank; y < y1; y += plank) {
+    const row = y / plank;
+    ctx.fillStyle = hash(row, 1) > 0.5 ? `rgba(255,200,140,${0.025 + hash(row, 2) * 0.04})` : `rgba(0,0,0,${0.05 + hash(row, 3) * 0.08})`;
+    ctx.fillRect(x0, y, x1 - x0, plank);
+
+    ctx.strokeStyle = 'rgba(255,210,150,0.05)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let g = 1; g < 4; g++) {
+      const gy = y + g * 22 + hash(row, g + 10) * 6;
+      ctx.moveTo(x0, gy);
+      ctx.lineTo(x1, gy);
+    }
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(x0, y, x1 - x0, 2);
+    const off = hash(row, 9) * 400;
+    for (let x = Math.floor((x0 - off) / 400) * 400 + off; x < x1; x += 400) {
+      ctx.fillRect(x, y, 2, plank);
+    }
+  }
+
+  const cx = MAP_CONFIG.width / 2;
+  const cy = MAP_CONFIG.height / 2;
+  if (cx > x0 - 300 && cx < x1 + 300 && cy > y0 - 300 && cy < y1 + 300) {
+    ctx.strokeStyle = 'rgba(217,178,106,0.28)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 205, 0, TAU);
+    ctx.stroke();
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 190, 0, TAU);
+    ctx.stroke();
+    drawOduMark(ctx, cx, cy, 20, '#d9b26a', 0.16);
+  }
+}
+
+function floorStone(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number) {
+  const sw = 160;
+  const sh = 100;
+  ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let y = Math.floor(y0 / sh) * sh; y < y1; y += sh) {
+    const off = (Math.round(y / sh) % 2) * (sw / 2);
+    for (let x = Math.floor((x0 - off) / sw) * sw + off; x < x1; x += sw) {
+      ctx.fillStyle = `rgba(160,180,255,${hash(x, y) * 0.035})`;
+      ctx.fillRect(x + 1, y + 1, sw - 2, sh - 2);
+      ctx.moveTo(x, y);
+      ctx.lineTo(x, y + sh);
+    }
+    ctx.moveTo(x0, y);
+    ctx.lineTo(x1, y);
+  }
+  ctx.stroke();
+
+  const cx = MAP_CONFIG.width / 2;
+  const cy = MAP_CONFIG.height / 2;
+  if (cx > x0 - 300 && cx < x1 + 300 && cy > y0 - 300 && cy < y1 + 300) {
+    ctx.strokeStyle = 'rgba(122,162,255,0.22)';
+    ctx.lineWidth = 2;
+    for (const r of [190, 110]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, TAU);
+      ctx.stroke();
+    }
+    drawOduMark(ctx, cx, cy, 12, '#7aa2ff', 0.14);
+  }
+}
+
+function floorMarket(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number) {
+  // Adire-style indigo cloth motifs stamped into the packed earth
+  const cell = 220;
+  ctx.lineWidth = 2;
+  for (let y = Math.floor(y0 / cell) * cell; y < y1; y += cell) {
+    for (let x = Math.floor(x0 / cell) * cell; x < x1; x += cell) {
+      const h = hash(x, y);
+      const mx = x + cell / 2;
+      const my = y + cell / 2;
+      ctx.strokeStyle = `rgba(129,140,248,${0.06 + h * 0.06})`;
+      ctx.fillStyle = ctx.strokeStyle;
+      if (h < 0.5) {
+        for (const r of [34, 22, 10]) {
+          ctx.beginPath();
+          ctx.arc(mx, my, r, 0, TAU);
+          ctx.stroke();
+        }
+        for (const [dx, dy] of [[52, 0], [-52, 0], [0, 52], [0, -52]]) {
+          ctx.beginPath();
+          ctx.arc(mx + dx, my + dy, 3.5, 0, TAU);
+          ctx.fill();
+        }
+      } else {
+        ctx.beginPath();
+        ctx.moveTo(mx, my - 40);
+        ctx.lineTo(mx + 40, my);
+        ctx.lineTo(mx, my + 40);
+        ctx.lineTo(mx - 40, my);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(mx, my - 20);
+        ctx.lineTo(mx + 20, my);
+        ctx.lineTo(mx, my + 20);
+        ctx.lineTo(mx - 20, my);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+  }
+  // Trampled-earth patches
+  for (let y = Math.floor(y0 / 300) * 300; y < y1; y += 300) {
+    for (let x = Math.floor(x0 / 300) * 300; x < x1; x += 300) {
+      ctx.fillStyle = `rgba(0,0,0,${0.08 + hash(y, x) * 0.1})`;
+      ctx.beginPath();
+      ctx.ellipse(x + 150 + hash(x, 1) * 80 - 40, y + 150, 90, 55, hash(x, y) * 3, 0, TAU);
+      ctx.fill();
+    }
+  }
+}
+
+function floorLaterite(ctx: CanvasRenderingContext2D, x0: number, y0: number, x1: number, y1: number) {
+  for (let y = Math.floor(y0 / 300) * 300; y < y1; y += 300) {
+    for (let x = Math.floor(x0 / 300) * 300; x < x1; x += 300) {
+      ctx.fillStyle = hash(x, y) > 0.5 ? 'rgba(180,90,50,0.035)' : 'rgba(40,15,8,0.05)';
+      ctx.beginPath();
+      ctx.ellipse(x + 150, y + 150, 170, 120, hash(y, x) * 3, 0, TAU);
+      ctx.fill();
+    }
+  }
+  const cell = 48;
+  for (let y = Math.floor(y0 / cell) * cell; y < y1; y += cell) {
+    for (let x = Math.floor(x0 / cell) * cell; x < x1; x += cell) {
+      const h = hash(x, y);
+      if (h > 0.82) {
+        ctx.fillStyle = 'rgba(255,190,130,0.09)';
+        ctx.fillRect(x + h * 30, y + hash(y, x) * 30, 3, 3);
+      } else if (h < 0.05) {
+        ctx.strokeStyle = 'rgba(20,6,2,0.3)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(x, y + 20);
+        ctx.lineTo(x + 14, y + 26);
+        ctx.lineTo(x + 24, y + 18);
+        ctx.lineTo(x + 40, y + 28);
+        ctx.stroke();
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Walls, crates, pillars
+// ---------------------------------------------------------------------------
+
+export function drawThemedWall(ctx: CanvasRenderingContext2D, theme: ThemeId, w: Wall) {
+  const { x, y, width, height } = w;
+
+  // Ground shadow gives every prop some weight
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  if (w.type === 'pillar') {
+    ctx.beginPath();
+    ctx.ellipse(x + width / 2 + 4, y + height / 2 + 6, width / 2, height / 2, 0, 0, TAU);
+    ctx.fill();
+  } else {
+    ctx.fillRect(x + 5, y + 7, width, height);
+  }
+
+  if (w.type === 'crate') drawCrate(ctx, theme, w);
+  else if (w.type === 'pillar') drawPillar(ctx, theme, w);
+  else drawSolidWall(ctx, theme, w);
+}
+
+function drawSolidWall(ctx: CanvasRenderingContext2D, theme: ThemeId, w: Wall) {
+  const { x, y, width, height, id } = w;
+  const pal = PALETTE[theme];
+  const horizontal = width >= height;
+
+  if (theme === 'ojo' && id.includes('stall')) return drawStall(ctx, w, horizontal);
+  if (theme === 'omj' && id.includes('-odu-')) return drawOduBar(ctx, w);
+
+  const g = horizontal ? ctx.createLinearGradient(0, y, 0, y + height) : ctx.createLinearGradient(x, 0, x + width, 0);
+  g.addColorStop(0, pal.wallTop);
+  g.addColorStop(0.3, pal.wall);
+  g.addColorStop(1, pal.edge);
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, width, height);
+
+  // Courses / seams along the long axis
+  const step = theme === 'ibj' ? 44 : theme === 'ojo' ? 18 : 30;
+  const len = horizontal ? width : height;
+  ctx.strokeStyle = 'rgba(0,0,0,0.32)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  const stagger = hash(x, y) * step;
+  for (let t = stagger; t < len; t += step) {
+    if (horizontal) {
+      ctx.moveTo(x + t, y + 3);
+      ctx.lineTo(x + t, y + height - 1);
+    } else {
+      ctx.moveTo(x + 3, y + t);
+      ctx.lineTo(x + width - 1, y + t);
+    }
+  }
+  ctx.stroke();
+
+  if (theme === 'ojo') {
+    // Corrugated fence ribs
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.beginPath();
+    for (let t = 4; t < len; t += 9) {
+      if (horizontal) {
+        ctx.moveTo(x + t, y);
+        ctx.lineTo(x + t, y + height);
+      } else {
+        ctx.moveTo(x, y + t);
+        ctx.lineTo(x + width, y + t);
+      }
+    }
+    ctx.stroke();
+  } else if (theme === 'oyo') {
+    // Crumbling top edge
+    ctx.fillStyle = pal.floor;
+    for (let t = 6; t < len - 6; t += 22) {
+      if (hash(x + t, y) > 0.55) {
+        const s = 4 + hash(y, x + t) * 7;
+        if (horizontal) ctx.fillRect(x + t, y, s, 3 + s * 0.4);
+        else ctx.fillRect(x, y + t, 3 + s * 0.4, s);
+      }
+    }
+  } else if (theme === 'ibj') {
+    ctx.strokeStyle = 'rgba(122,162,255,0.22)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(x + 0.5, y + 0.5, width - 1, height - 1);
+  }
+
+  // Lit edge
+  ctx.fillStyle = 'rgba(255,255,255,0.10)';
+  if (horizontal) ctx.fillRect(x, y, width, 2.5);
+  else ctx.fillRect(x, y, 2.5, height);
+  ctx.strokeStyle = pal.edge;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x, y, width, height);
+}
+
+const STALL_STRIPES = ['#312e81', '#d97706', '#be123c', '#e7e5e4'];
+
+function drawStall(ctx: CanvasRenderingContext2D, w: Wall, horizontal: boolean) {
+  const { x, y, width, height } = w;
+  ctx.fillStyle = '#2b1d16';
+  ctx.fillRect(x, y, width, height);
+
+  const step = 14;
+  const len = horizontal ? width : height;
+  const seed = Math.floor(hash(x, y) * 4);
+  for (let i = 0; i * step < len; i++) {
+    ctx.fillStyle = STALL_STRIPES[(i + seed) % 4];
+    const size = Math.min(step, len - i * step);
+    if (horizontal) ctx.fillRect(x + i * step, y, size, height);
+    else ctx.fillRect(x, y + i * step, width, size);
+  }
+
+  const shade = horizontal ? ctx.createLinearGradient(0, y, 0, y + height) : ctx.createLinearGradient(x, 0, x + width, 0);
+  shade.addColorStop(0, 'rgba(255,255,255,0.14)');
+  shade.addColorStop(1, 'rgba(0,0,0,0.38)');
+  ctx.fillStyle = shade;
+  ctx.fillRect(x, y, width, height);
+
+  const ends: [number, number][] = horizontal
+    ? [[x + 8, y + height / 2], [x + width - 8, y + height / 2]]
+    : [[x + width / 2, y + 8], [x + width / 2, y + height - 8]];
+  for (const [lx, ly] of ends) {
+    const glow = ctx.createRadialGradient(lx, ly, 1, lx, ly, 80);
+    glow.addColorStop(0, 'rgba(251,191,36,0.34)');
+    glow.addColorStop(1, 'rgba(251,191,36,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(lx, ly, 80, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath();
+    ctx.arc(lx, ly, 3, 0, TAU);
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#0d0810';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x, y, width, height);
+}
+
+function drawOduBar(ctx: CanvasRenderingContext2D, w: Wall) {
+  const { x, y, width, height } = w;
+  const g = ctx.createLinearGradient(x, 0, x + width, 0);
+  g.addColorStop(0, '#2b1b11');
+  g.addColorStop(0.5, '#150d08');
+  g.addColorStop(1, '#0d0805');
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, width, height);
+
+  // Divination dust packed into a carved groove
+  ctx.fillStyle = 'rgba(217,178,106,0.85)';
+  ctx.fillRect(x + width / 2 - 2, y + 16, 4, height - 32);
+  ctx.fillStyle = 'rgba(217,178,106,0.35)';
+  for (let t = 30; t < height - 24; t += 26) ctx.fillRect(x + width / 2 - 7, y + t, 14, 1.5);
+
+  ctx.fillStyle = '#b8863b';
+  ctx.fillRect(x, y, width, 8);
+  ctx.fillRect(x, y + height - 8, width, 8);
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.fillRect(x, y, 2, height);
+  ctx.strokeStyle = '#0a0603';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x, y, width, height);
+}
+
+function drawCrate(ctx: CanvasRenderingContext2D, theme: ThemeId, w: Wall) {
+  const { x, y, width, height, id } = w;
+  const pal = PALETTE[theme];
+
+  if (theme === 'oyo' && id.includes('throne')) {
+    ctx.fillStyle = '#4a2a16';
+    ctx.fillRect(x, y, width, height);
+    ctx.fillStyle = '#a8702f';
+    ctx.fillRect(x + 6, y + 6, width - 12, height - 12);
+    ctx.fillStyle = '#9f1239';
+    ctx.fillRect(x + 16, y + 14, width - 32, height - 28);
+    ctx.strokeStyle = '#f2c46a';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x + 16, y + 14, width - 32, height - 28);
+    ctx.strokeStyle = '#2b150c';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x, y, width, height);
+    return;
+  }
+
+  if (theme === 'omj') {
+    const g = ctx.createLinearGradient(x, y, x + width, y + height);
+    g.addColorStop(0, '#6b4528');
+    g.addColorStop(1, '#3b2415');
+    ctx.fillStyle = g;
+    ctx.fillRect(x, y, width, height);
+    ctx.fillStyle = '#b8863b';
+    const horizontal = width >= height;
+    for (const f of [0.22, 0.78]) {
+      if (horizontal) ctx.fillRect(x + width * f - 3, y, 6, height);
+      else ctx.fillRect(x, y + height * f - 3, width, 6);
+    }
+    ctx.fillStyle = '#e7c27a';
+    for (const f of [0.22, 0.78]) {
+      for (const s of [0.2, 0.8]) {
+        const sx = horizontal ? x + width * f : x + width * s;
+        const sy = horizontal ? y + height * s : y + height * f;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.6, 0, TAU);
+        ctx.fill();
+      }
+    }
+  } else if (theme === 'ibj') {
+    ctx.fillStyle = '#3a4050';
+    ctx.fillRect(x, y, width, height);
+    ctx.fillStyle = '#4d556a';
+    ctx.fillRect(x + 5, y + 5, width - 10, height - 10);
+    ctx.strokeStyle = '#1a1d27';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(x + 5, y + 5, width - 10, height - 10);
+    const lx = width >= height ? x + width * 0.25 : x + width / 2;
+    const ly = width >= height ? y + height / 2 : y + height * 0.25;
+    const glow = ctx.createRadialGradient(lx, ly, 0, lx, ly, 12);
+    glow.addColorStop(0, 'rgba(122,162,255,0.7)');
+    glow.addColorStop(1, 'rgba(122,162,255,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(lx, ly, 12, 0, TAU);
+    ctx.fill();
+  } else if (theme === 'ojo') {
+    const c = ['#4338ca', '#b45309', '#9f1239', '#0f766e'][Math.floor(hash(x, y) * 4)];
+    ctx.fillStyle = c;
+    ctx.fillRect(x, y, width, height);
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let t = 8; t < Math.max(width, height); t += 12) {
+      ctx.moveTo(x + Math.min(t, width), y + Math.max(0, t - width));
+      ctx.lineTo(x + Math.max(0, t - height), y + Math.min(t, height));
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(30,15,5,0.7)';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(x + width * 0.3, y, 0.1, height);
+    ctx.strokeRect(x, y + height * 0.5, width, 0.1);
+  } else {
+    ctx.fillStyle = '#a06f48';
+    ctx.fillRect(x, y, width, height);
+    ctx.strokeStyle = 'rgba(40,20,10,0.5)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(x + width * 0.2, y);
+    ctx.lineTo(x + width * 0.35, y + height * 0.5);
+    ctx.lineTo(x + width * 0.28, y + height);
+    ctx.moveTo(x, y + height * 0.55);
+    ctx.lineTo(x + width, y + height * 0.5);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.fillRect(x, y, width, 2.5);
+  ctx.strokeStyle = pal.edge;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(x, y, width, height);
+}
+
+function drawPillar(ctx: CanvasRenderingContext2D, theme: ThemeId, w: Wall) {
+  const { x, y, width, height, id } = w;
+  const cx = x + width / 2;
+  const cy = y + height / 2;
+  const r = width / 2;
+
+  if (theme === 'omj' && id.includes('esu')) {
+    // Esu shrine: red and black halves, cowries around the rim
+    ctx.fillStyle = '#b91c1c';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, Math.PI / 2, Math.PI * 1.5);
+    ctx.fill();
+    ctx.fillStyle = '#0f0f12';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, -Math.PI / 2, Math.PI / 2);
+    ctx.fill();
+    ctx.fillStyle = '#f5efe0';
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * TAU;
+      ctx.beginPath();
+      ctx.ellipse(cx + Math.cos(a) * r * 0.72, cy + Math.sin(a) * r * 0.72, 2.6, 1.6, a, 0, TAU);
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#2a1a10';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, TAU);
+    ctx.stroke();
+    return;
+  }
+
+  if (theme === 'omj') {
+    const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, 2, cx, cy, r);
+    g.addColorStop(0, '#7a5232');
+    g.addColorStop(1, '#2f1d10');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 1.2;
+    for (const k of [0.72, 0.48]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * k, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = '#b8863b';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.92, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = '#1b1008';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, TAU);
+    ctx.stroke();
+    return;
+  }
+
+  if (theme === 'ibj') {
+    const g = ctx.createLinearGradient(x, y, x + width, y + height);
+    g.addColorStop(0, '#5a6278');
+    g.addColorStop(1, '#232733');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.roundRect(x, y, width, height, 5);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(122,162,255,0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - r * 0.6);
+    ctx.lineTo(cx + r * 0.6, cy);
+    ctx.lineTo(cx, cy + r * 0.6);
+    ctx.lineTo(cx - r * 0.6, cy);
+    ctx.closePath();
+    ctx.stroke();
+    const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, r * 0.5);
+    glow.addColorStop(0, 'rgba(160,190,255,0.9)');
+    glow.addColorStop(1, 'rgba(160,190,255,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.5, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#0a0c12';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(x, y, width, height, 5);
+    ctx.stroke();
+    return;
+  }
+
+  if (theme === 'ojo' && id.includes('iroko')) {
+    // Buttress roots, trunk, white cloth wrap
+    ctx.strokeStyle = '#2f2217';
+    ctx.lineWidth = 9;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 9; i++) {
+      const a = (i / 9) * TAU + 0.3;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r * 0.6, cy + Math.sin(a) * r * 0.6);
+      ctx.lineTo(cx + Math.cos(a) * r * 1.3, cy + Math.sin(a) * r * 1.3);
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+    const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, 3, cx, cy, r);
+    g.addColorStop(0, '#5b4129');
+    g.addColorStop(1, '#2a1c10');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#f1f5f9';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.62, 0, TAU);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(30,20,10,0.5)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.38, 0, TAU);
+    ctx.stroke();
+    return;
+  }
+
+  if (theme === 'ojo') {
+    // Lamp post
+    const glow = ctx.createRadialGradient(cx, cy, 2, cx, cy, 130);
+    glow.addColorStop(0, 'rgba(251,191,36,0.32)');
+    glow.addColorStop(1, 'rgba(251,191,36,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 130, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#1c1410';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#fde68a';
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.45, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#6b4e3d';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, TAU);
+    ctx.stroke();
+    return;
+  }
+
+  // Broken sandstone column (oyo)
+  const g = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, 2, cx, cy, r);
+  g.addColorStop(0, '#d2a06c');
+  g.addColorStop(1, '#6e4529');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(60,30,15,0.45)';
+  ctx.lineWidth = 1.2;
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * TAU;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * r * 0.45, cy + Math.sin(a) * r * 0.45);
+    ctx.lineTo(cx + Math.cos(a) * r * 0.95, cy + Math.sin(a) * r * 0.95);
+    ctx.stroke();
+  }
+  ctx.fillStyle = 'rgba(40,20,10,0.35)';
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, r * 0.95, 0.3, 1.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#2b150c';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, TAU);
+  ctx.stroke();
+}
+
+// ---------------------------------------------------------------------------
+// Concealment (bushes)
+// ---------------------------------------------------------------------------
+
+export function drawThemedBush(ctx: CanvasRenderingContext2D, theme: ThemeId, b: Bush, now: number) {
+  const sway = Math.sin(now * 0.0016 + b.x * 0.01) * 2;
+
+  if (theme === 'ibj') {
+    // Drifting incense smoke
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * TAU + now * 0.0003 * (i % 2 ? 1 : -1);
+      const d = b.radius * 0.45;
+      ctx.fillStyle = `rgba(150,170,210,${0.16 + (i % 3) * 0.04})`;
+      ctx.beginPath();
+      ctx.arc(b.x + Math.cos(a) * d, b.y + Math.sin(a) * d, b.radius * 0.62, 0, TAU);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(180,195,230,0.2)';
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius * 0.7, 0, TAU);
+    ctx.fill();
+    return;
+  }
+
+  if (theme === 'ojo') {
+    // Adire cloth hung on lines: overlapping indigo sheets
+    ctx.fillStyle = 'rgba(30,27,75,0.72)';
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius, 0, TAU);
+    ctx.fill();
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * TAU + 0.4;
+      const sx = b.x + Math.cos(a) * b.radius * 0.5;
+      const sy = b.y + Math.sin(a) * b.radius * 0.5;
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(a + sway * 0.02);
+      ctx.fillStyle = i % 2 ? 'rgba(67,56,202,0.85)' : 'rgba(224,231,255,0.78)';
+      ctx.beginPath();
+      ctx.roundRect(-b.radius * 0.38, -b.radius * 0.2, b.radius * 0.76, b.radius * 0.4, 3);
+      ctx.fill();
+      ctx.strokeStyle = i % 2 ? 'rgba(224,231,255,0.55)' : 'rgba(49,46,129,0.7)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, b.radius * 0.1, 0, TAU);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.strokeStyle = 'rgba(165,180,252,0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius, 0, TAU);
+    ctx.stroke();
+    return;
+  }
+
+  if (theme === 'oyo') {
+    // Savanna grass: dense blades
+    ctx.fillStyle = 'rgba(120,100,40,0.35)';
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.radius, 0, TAU);
+    ctx.fill();
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 46; i++) {
+      const a = hash(b.x + i, b.y) * TAU;
+      const d = Math.sqrt(hash(b.y, b.x + i)) * b.radius * 0.95;
+      const bx = b.x + Math.cos(a) * d;
+      const by = b.y + Math.sin(a) * d;
+      ctx.strokeStyle = i % 3 === 0 ? '#8a7a35' : i % 3 === 1 ? '#b59a4a' : '#6b6a2c';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(bx, by + 6);
+      ctx.lineTo(bx + sway + (hash(i, b.x) - 0.5) * 6, by - 8 - hash(b.x, i) * 7);
+      ctx.stroke();
+    }
+    ctx.lineCap = 'butt';
+    return;
+  }
+
+  // omj: ewe, a leaf thicket
+  ctx.fillStyle = 'rgba(14,60,32,0.8)';
+  ctx.beginPath();
+  ctx.arc(b.x, b.y, b.radius, 0, TAU);
+  ctx.fill();
+  for (let i = 0; i < 16; i++) {
+    const a = hash(b.x + i, b.y) * TAU;
+    const d = Math.sqrt(hash(b.y, b.x + i)) * b.radius * 0.75;
+    ctx.fillStyle = i % 3 === 0 ? '#1f6b3a' : i % 3 === 1 ? '#2f8a4a' : '#164f2b';
+    ctx.beginPath();
+    ctx.ellipse(b.x + Math.cos(a) * d + sway * 0.5, b.y + Math.sin(a) * d, b.radius * 0.3, b.radius * 0.15, a + sway * 0.03, 0, TAU);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(74,222,128,0.28)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(b.x, b.y, b.radius, 0, TAU);
+  ctx.stroke();
+}
+
+// ---------------------------------------------------------------------------
+// Operatives (top-down characters)
+// ---------------------------------------------------------------------------
+
+export type Archetype = 'ode' | 'alagbede' | 'eso' | 'omooya';
+
+export const OPERATIVE_INFO: Record<Archetype, { name: string; title: string; patron: string; weapon: string }> = {
+  ode: { name: 'Ọdẹ', title: 'The Hunter', patron: 'Ọ̀ṣọ́ọ̀sì', weapon: 'Ọfà Ọ̀ṣọ́ọ̀sì' },
+  alagbede: { name: 'Alágbẹ̀dẹ', title: 'The Blacksmith', patron: 'Ògún', weapon: 'Ibọn Ògún' },
+  eso: { name: 'Eṣo', title: 'Imperial Cavalry', patron: 'Ṣàngó', weapon: 'Àrá Ṣàngó' },
+  omooya: { name: 'Ọmọ Ọya', title: 'Child of the Storm', patron: 'Ọya', weapon: 'Ìjì Ọya' },
+};
+
+/** Maps every HeroId (including the legacy aliases) onto one of the four archetypes. */
+export function resolveArchetype(heroId: HeroId | string): Archetype {
+  switch (heroId) {
+    case 'sniper':
+    case 'valkyrie':
+    case 'mirage':
+    case 'raven':
+      return 'ode';
+    case 'shotgun':
+    case 'sparkle':
+    case 'titan':
+      return 'alagbede';
+    case 'marksman':
+    case 'bastion':
+      return 'omooya';
+    default:
+      return 'eso';
+  }
+}
+
+export interface OperativeOpts {
+  rad: number;
+  stride: number;
+  recoil: number;
+  now: number;
+  isShooting: boolean;
+}
+
+/**
+ * Draw one operative. The context must already be translated to the player and
+ * rotated so +x is the facing direction. Replaces everything from the legs to
+ * the muzzle flash in the old drawPlayer.
+ */
+export function drawOperative(ctx: CanvasRenderingContext2D, heroId: HeroId | string, o: OperativeOpts) {
+  const arch = resolveArchetype(heroId);
+  const { rad, now } = o;
+
+  // contact shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  ctx.beginPath();
+  ctx.ellipse(2, 3, rad * 1.15, rad * 1.0, 0, 0, TAU);
+  ctx.fill();
+
+  let tip = rad * 1.9;
+  if (arch === 'ode') tip = drawOde(ctx, o);
+  else if (arch === 'alagbede') tip = drawAlagbede(ctx, o);
+  else if (arch === 'eso') tip = drawEso(ctx, o);
+  else tip = drawOmoOya(ctx, o);
+
+  if (o.isShooting) {
+    const flick = Math.floor(now / 40) % 2 ? 3 : 0;
+    const halo = ctx.createRadialGradient(tip, 0, 1, tip, 0, 14 + flick);
+    halo.addColorStop(0, 'rgba(254,240,138,0.95)');
+    halo.addColorStop(0.5, 'rgba(245,158,11,0.55)');
+    halo.addColorStop(1, 'rgba(245,158,11,0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(tip, 0, 14 + flick, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#fffbeb';
+    ctx.beginPath();
+    ctx.moveTo(tip + 9 + flick, 0);
+    ctx.lineTo(tip + 1, -3.5);
+    ctx.lineTo(tip + 1, 3.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
+// ---- shared body parts ----------------------------------------------------
+
+function legs(ctx: CanvasRenderingContext2D, rad: number, stride: number, pants: string, boot: string) {
+  for (const side of [-1, 1]) {
+    const off = side * stride;
+    ctx.fillStyle = pants;
+    ctx.beginPath();
+    ctx.roundRect(-rad * 0.55 + off, side * rad * 0.42 - 4.5, 17, 9, 4);
+    ctx.fill();
+    ctx.fillStyle = boot;
+    ctx.beginPath();
+    ctx.roundRect(-rad * 0.55 + off + 11, side * rad * 0.42 - 5, 9, 10, 3);
+    ctx.fill();
+  }
+}
+
+function torsoPath(ctx: CanvasRenderingContext2D, rx: number, ry: number) {
+  ctx.beginPath();
+  ctx.ellipse(-1, 0, rx, ry, 0, 0, TAU);
+}
+
+function torso(ctx: CanvasRenderingContext2D, rx: number, ry: number, c1: string, c2: string) {
+  const g = ctx.createLinearGradient(-rx, -ry, rx, ry);
+  g.addColorStop(0, c1);
+  g.addColorStop(1, c2);
+  ctx.fillStyle = g;
+  torsoPath(ctx, rx, ry);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+}
+
+function arm(
+  ctx: CanvasRenderingContext2D,
+  sx: number, sy: number, hx: number, hy: number,
+  sleeve: string, skin: string, width = 7
+) {
+  const mx = sx + (hx - sx) * 0.5;
+  const my = sy + (hy - sy) * 0.5;
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+  ctx.lineWidth = width + 1.8;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(mx, my);
+  ctx.lineTo(hx, hy);
+  ctx.stroke();
+  ctx.strokeStyle = sleeve;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(mx, my);
+  ctx.stroke();
+  ctx.strokeStyle = skin;
+  ctx.lineWidth = width - 1.6;
+  ctx.beginPath();
+  ctx.moveTo(mx, my);
+  ctx.lineTo(hx, hy);
+  ctx.stroke();
+  ctx.fillStyle = skin;
+  ctx.beginPath();
+  ctx.arc(hx, hy, 3.4, 0, TAU);
+  ctx.fill();
+  ctx.lineCap = 'butt';
+}
+
+/** Head seen from above: ears at the sides, nose pointing the way we face. */
+function head(ctx: CanvasRenderingContext2D, r: number, skin: string, shade: string) {
+  ctx.fillStyle = shade;
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(0, s * (r - 0.4), 2.3, 3.1, 0, 0, TAU);
+    ctx.fill();
+  }
+  const g = ctx.createRadialGradient(-2, -2, 1, 0, 0, r + 1);
+  g.addColorStop(0, skin);
+  g.addColorStop(1, shade);
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(1, 0, r, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.fillStyle = shade;
+  ctx.beginPath();
+  ctx.ellipse(r + 0.6, 0, 2.4, 1.9, 0, 0, TAU);
+  ctx.fill();
+}
+
+function rect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, fill: string, r = 0) {
+  ctx.fillStyle = fill;
+  ctx.beginPath();
+  if (r > 0) ctx.roundRect(x, y, w, h, r);
+  else ctx.rect(x, y, w, h);
+  ctx.fill();
+}
+
+// ---- Ode: the hunter (sniper) --------------------------------------------
+
+function drawOde(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
+  const { rad, recoil, now } = o;
+  const skin = '#6b432a';
+  const shade = '#4a2d1b';
+  legs(ctx, rad, o.stride, '#2c2a1e', '#1a120b');
+  torso(ctx, rad * 0.62, rad * 0.98, '#2f4d38', '#16281d');
+
+  // leaf mantle on the shoulders
+  const sway = Math.sin(now * 0.002) * 0.08;
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 5; i++) {
+      ctx.fillStyle = ['#2f5d3a', '#3f7a47', '#244a31'][i % 3];
+      ctx.beginPath();
+      ctx.ellipse(-3 - i * 1.8, side * (rad * 0.62 + i * 1.7), 6.5, 2.7, side * (0.7 - i * 0.12) + sway, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  // hunter's bandolier with cowries and charm pouches
+  ctx.strokeStyle = '#5b3a22';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.moveTo(-rad * 0.35, -rad * 0.82);
+  ctx.lineTo(rad * 0.3, rad * 0.8);
+  ctx.stroke();
+  ctx.fillStyle = '#f1e6c8';
+  for (let i = 0; i < 5; i++) {
+    const t = 0.1 + i * 0.2;
+    ctx.beginPath();
+    ctx.ellipse(-rad * 0.35 + rad * 0.65 * t, -rad * 0.82 + rad * 1.62 * t, 1.7, 1.2, 1.1, 0, TAU);
+    ctx.fill();
+  }
+  rect(ctx, rad * 0.05, rad * 0.35, 6, 5, '#3b2616', 1.5);
+  rect(ctx, -rad * 0.15, -rad * 0.15, 6, 5, '#3b2616', 1.5);
+
+  arm(ctx, 2, -rad * 0.86, rad * 1.3, -rad * 0.1, '#2f4d38', skin);
+  arm(ctx, 2, rad * 0.86, rad * 0.5, rad * 0.12, '#2f4d38', skin);
+
+  // Ọfà Ọ̀ṣọ́ọ̀sì: long wooden-stock rifle, brass bands, emerald scope lens
+  rect(ctx, rad * 0.05 + recoil, -3.4, rad * 0.75, 6.8, '#6b4423', 2);
+  rect(ctx, rad * 0.75 + recoil, -2.7, rad * 0.6, 5.4, '#1f2933');
+  rect(ctx, rad * 1.3 + recoil, -1.6, rad * 0.95, 3.2, '#111827');
+  rect(ctx, rad * 1.55 + recoil, -2.3, 2, 4.6, '#c8923a');
+  rect(ctx, rad * 1.9 + recoil, -2.3, 2, 4.6, '#c8923a');
+  rect(ctx, rad * 0.9 + recoil, -5.6, rad * 0.55, 2.8, '#0f172a', 1);
+  ctx.fillStyle = '#34d399';
+  ctx.beginPath();
+  ctx.arc(rad * 1.45 + recoil, -4.2, 1.6, 0, TAU);
+  ctx.fill();
+
+  head(ctx, 7.6, skin, shade);
+  // abeti aja cap: dog-ear flaps and brass embroidery
+  rect(ctx, -3.5, -9.4, 7, 4.6, '#16301f', 2);
+  rect(ctx, -3.5, 4.8, 7, 4.6, '#16301f', 2);
+  ctx.fillStyle = '#1f3d2b';
+  ctx.beginPath();
+  ctx.arc(0.6, 0, 7.4, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = '#c8923a';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(0.6, 0, 5, 0, TAU);
+  ctx.stroke();
+  ctx.fillStyle = '#c8923a';
+  ctx.beginPath();
+  ctx.arc(0.6, 0, 1.5, 0, TAU);
+  ctx.fill();
+
+  return rad * 2.25 + recoil;
+}
+
+// ---- Alagbede: the blacksmith (shotgun) ----------------------------------
+
+function drawAlagbede(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
+  const { rad, recoil } = o;
+  const skin = '#4a2c1c';
+  const shade = '#2f1a10';
+  legs(ctx, rad, o.stride, '#2a2320', '#17110d');
+  torso(ctx, rad * 0.72, rad * 1.08, '#4a3526', '#241810');
+
+  // leather apron straps
+  ctx.strokeStyle = '#1a110b';
+  ctx.lineWidth = 3.4;
+  for (const s of [-1, 1]) {
+    ctx.beginPath();
+    ctx.moveTo(-rad * 0.5, s * rad * 0.35);
+    ctx.lineTo(rad * 0.35, s * rad * 0.7);
+    ctx.stroke();
+  }
+
+  arm(ctx, 2, -rad * 0.95, rad * 1.0, -rad * 0.22, '#4a2c1c', skin, 8.5);
+  arm(ctx, 2, rad * 0.95, rad * 0.45, rad * 0.2, '#4a2c1c', skin, 8.5);
+  // iron wrist guards
+  for (const [wx, wy] of [[rad * 0.82, -rad * 0.2], [rad * 0.38, rad * 0.18]]) {
+    ctx.fillStyle = '#6b7280';
+    ctx.beginPath();
+    ctx.arc(wx, wy, 4.6, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#111';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // iron pauldrons with rivets and a rim of forge heat
+  for (const s of [-1, 1]) {
+    const px = 1;
+    const py = s * rad * 0.9;
+    const g = ctx.createRadialGradient(px - 2, py - 2, 1, px, py, 8);
+    g.addColorStop(0, '#8b8f99');
+    g.addColorStop(1, '#3b3f48');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(px, py, 7.4, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(239,68,68,0.8)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = '#d1d5db';
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * TAU + Math.PI / 4;
+      ctx.beginPath();
+      ctx.arc(px + Math.cos(a) * 4.2, py + Math.sin(a) * 4.2, 0.9, 0, TAU);
+      ctx.fill();
+    }
+  }
+
+  // Ibọn Ògún: heavy pump gun with a flared muzzle
+  rect(ctx, rad * 0.0 + recoil, -4.2, rad * 0.6, 8.4, '#5b3a22', 2);
+  rect(ctx, rad * 0.55 + recoil, -3.6, rad * 0.45, 7.2, '#27272a');
+  rect(ctx, rad * 0.95 + recoil, -5, rad * 0.45, 3.6, '#6b4423', 1.5); // forend
+  rect(ctx, rad * 0.95 + recoil, 1.4, rad * 0.45, 3.6, '#6b4423', 1.5);
+  rect(ctx, rad * 0.95 + recoil, -3.4, rad * 0.8, 2.8, '#111827');
+  rect(ctx, rad * 0.95 + recoil, 0.6, rad * 0.8, 2.8, '#111827');
+  rect(ctx, rad * 1.3 + recoil, -4.6, 2, 9.2, '#c8923a');
+  ctx.fillStyle = '#1f2937';
+  ctx.beginPath();
+  ctx.moveTo(rad * 1.7 + recoil, -2.6);
+  ctx.lineTo(rad * 1.95 + recoil, -6);
+  ctx.lineTo(rad * 1.95 + recoil, 6);
+  ctx.lineTo(rad * 1.7 + recoil, 2.6);
+  ctx.closePath();
+  ctx.fill();
+
+  head(ctx, 8, skin, shade);
+  // shaved head, red-and-black headband tied at the back
+  ctx.strokeStyle = '#b91c1c';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.arc(0.8, 0, 6.2, 0, TAU);
+  ctx.stroke();
+  ctx.strokeStyle = '#0f0f12';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.arc(0.8, 0, 6.2, 0, TAU);
+  ctx.stroke();
+  ctx.strokeStyle = '#b91c1c';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-5.5, 0.8);
+  ctx.lineTo(-10, 3);
+  ctx.moveTo(-5.5, -0.8);
+  ctx.lineTo(-10.5, -2.4);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.beginPath();
+  ctx.ellipse(-0.5, -2.5, 3, 1.8, 0.4, 0, TAU);
+  ctx.fill();
+
+  return rad * 1.95 + recoil;
+}
+
+// ---- Eso: imperial cavalry (assault) -------------------------------------
+
+function drawEso(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
+  const { rad, recoil } = o;
+  const skin = '#7a4a30';
+  const shade = '#523020';
+  legs(ctx, rad, o.stride, '#1b2440', '#120d0a');
+  torso(ctx, rad * 0.64, rad * 1.0, '#26407a', '#121f45');
+
+  // aso-oke strips running with the body, clipped to the torso
+  ctx.save();
+  torsoPath(ctx, rad * 0.64, rad * 1.0);
+  ctx.clip();
+  const bands = ['#38bdf8', '#f1f5f9', '#38bdf8', '#be123c', '#38bdf8', '#f1f5f9', '#38bdf8'];
+  bands.forEach((c, i) => {
+    ctx.fillStyle = c;
+    ctx.globalAlpha = c === '#38bdf8' ? 0.5 : 0.7;
+    ctx.fillRect(-rad, -rad * 0.84 + i * rad * 0.28, rad * 2, 1.8);
+  });
+  ctx.restore();
+
+  // chest harness
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-rad * 0.4, -rad * 0.7);
+  ctx.lineTo(rad * 0.35, rad * 0.5);
+  ctx.moveTo(-rad * 0.4, rad * 0.7);
+  ctx.lineTo(rad * 0.35, -rad * 0.5);
+  ctx.stroke();
+  rect(ctx, rad * 0.1, -rad * 0.2, 6, 8, '#0f172a', 1.5);
+
+  arm(ctx, 2, -rad * 0.86, rad * 1.1, -rad * 0.14, '#26407a', skin);
+  arm(ctx, 2, rad * 0.86, rad * 0.5, rad * 0.14, '#26407a', skin);
+
+  // Àrá Ṣàngó: carbine with red-and-white thunder tape on the handguard
+  rect(ctx, rad * 0.05 + recoil, -3.4, rad * 0.6, 6.8, '#1f2937', 1.5);
+  rect(ctx, rad * 0.6 + recoil, -3, rad * 0.7, 6, '#111827');
+  rect(ctx, rad * 1.1 + recoil, -2.2, rad * 0.55, 4.4, '#374151');
+  for (let i = 0; i < 4; i++) {
+    rect(ctx, rad * 1.1 + recoil + i * 5, -2.2, 2.5, 4.4, i % 2 ? '#f8fafc' : '#dc2626');
+  }
+  rect(ctx, rad * 1.6 + recoil, -1.6, rad * 0.3, 3.2, '#0b0f17');
+  rect(ctx, rad * 0.75 + recoil, -5.2, rad * 0.5, 2.4, '#0f172a', 1);
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath();
+  ctx.arc(rad * 1.2 + recoil, -4, 1.4, 0, TAU);
+  ctx.fill();
+  // beaded sling
+  ctx.fillStyle = '#e7c27a';
+  for (let i = 0; i < 4; i++) {
+    ctx.beginPath();
+    ctx.arc(rad * 0.15 + i * 4, -rad * 0.95 + i * 1.2, 1.4, 0, TAU);
+    ctx.fill();
+  }
+
+  head(ctx, 7.4, skin, shade);
+  // fila cap folded to one side
+  ctx.fillStyle = '#1e3a8a';
+  ctx.beginPath();
+  ctx.ellipse(-0.4, 1.4, 7.4, 8.4, 0.25, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = '#2d4fb0';
+  ctx.beginPath();
+  ctx.ellipse(-1.2, 4.6, 5.4, 4.2, 0.4, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.ellipse(-0.4, 1.4, 5, 5.9, 0.25, 0, TAU);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.ellipse(-0.4, 1.4, 7.4, 8.4, 0.25, 0, TAU);
+  ctx.stroke();
+
+  return rad * 1.9 + recoil;
+}
+
+// ---- Omo Oya: child of the storm (marksman) ------------------------------
+
+function drawOmoOya(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
+  const { rad, recoil, now } = o;
+  const skin = '#8a5636';
+  const shade = '#5b3822';
+  legs(ctx, rad, o.stride, '#3a1220', '#1a0d0a');
+  torso(ctx, rad * 0.62, rad * 0.98, '#6b1a2e', '#33091a');
+
+  // shoulder wrap and amber plates
+  ctx.fillStyle = 'rgba(159,18,57,0.55)';
+  ctx.beginPath();
+  ctx.ellipse(-2, 0, rad * 0.5, rad * 1.02, 0, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+  ctx.lineWidth = 1;
+  for (let i = -2; i <= 2; i++) {
+    ctx.beginPath();
+    ctx.moveTo(-rad * 0.4, i * rad * 0.3);
+    ctx.quadraticCurveTo(0, i * rad * 0.3 + 3, rad * 0.35, i * rad * 0.26);
+    ctx.stroke();
+  }
+  for (const s of [-1, 1]) {
+    const py = s * rad * 0.9;
+    const g = ctx.createRadialGradient(0, py - 2, 1, 1, py, 9);
+    g.addColorStop(0, '#fbbf24');
+    g.addColorStop(1, '#92560a');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(1, py, 7.8, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#2b1204';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    // buffalo-horn crescents
+    ctx.strokeStyle = '#f5e6c8';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(-1, py + s * 4, 6, s > 0 ? -0.3 : Math.PI - 1.2, s > 0 ? 1.2 : Math.PI + 0.3);
+    ctx.stroke();
+  }
+
+  arm(ctx, 2, -rad * 0.86, rad * 1.4, -rad * 0.08, '#6b1a2e', skin);
+  arm(ctx, 2, rad * 0.86, rad * 0.55, rad * 0.12, '#6b1a2e', skin);
+
+  // Ìjì Ọya: slim marksman rifle with storm-coloured cloth ties streaming from the muzzle
+  rect(ctx, rad * 0.05 + recoil, -3.2, rad * 0.7, 6.4, '#5b3a22', 2);
+  rect(ctx, rad * 0.7 + recoil, -2.6, rad * 0.6, 5.2, '#1f2933');
+  rect(ctx, rad * 1.25 + recoil, -1.5, rad * 0.8, 3, '#0f172a');
+  rect(ctx, rad * 1.0 + recoil, -5.2, rad * 0.6, 2.6, '#0f172a', 1);
+  ctx.fillStyle = '#f59e0b';
+  ctx.beginPath();
+  ctx.arc(rad * 1.55 + recoil, -3.9, 1.5, 0, TAU);
+  ctx.fill();
+  const flutter = Math.sin(now * 0.012) * 2.6;
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 2.4;
+  ctx.strokeStyle = '#9f1239';
+  ctx.beginPath();
+  ctx.moveTo(rad * 1.85 + recoil, -1);
+  ctx.quadraticCurveTo(rad * 1.5 + recoil, -6 + flutter, rad * 1.15 + recoil, -7 + flutter * 1.4);
+  ctx.stroke();
+  ctx.strokeStyle = '#7e22ce';
+  ctx.beginPath();
+  ctx.moveTo(rad * 1.85 + recoil, 1);
+  ctx.quadraticCurveTo(rad * 1.5 + recoil, 6 - flutter, rad * 1.15 + recoil, 7 - flutter * 1.4);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+
+  head(ctx, 7.4, skin, shade);
+  // gele: a wide folded headwrap that leaves the face edge showing
+  const g = ctx.createRadialGradient(-5, -4, 1, -3, 0, 13);
+  g.addColorStop(0, '#be185d');
+  g.addColorStop(1, '#581c87');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.ellipse(-3.2, 0, 9.6, 11.2, 0, 0, TAU);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+  ctx.lineWidth = 1;
+  for (let i = -2; i <= 2; i++) {
+    ctx.beginPath();
+    ctx.moveTo(-12, i * 4.4);
+    ctx.quadraticCurveTo(-3, i * 4.4 + 3, 6, i * 3.8);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.ellipse(-3.2, 0, 9.6, 11.2, 0, 0, TAU);
+  ctx.stroke();
+
+  return rad * 2.05 + recoil;
+}

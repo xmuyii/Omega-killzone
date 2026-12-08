@@ -60,8 +60,8 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
   const currentList: LeaderboardEntry[] = ((currentDataSource && currentDataSource[activeTab]) || []).filter((e) => !isBotPlayer(e.name));
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 select-none">
-      <div className="bg-[#090e18] border border-slate-700/80 rounded-xl max-w-3xl w-full flex flex-col max-h-[90vh] shadow-[0_0_50px_rgba(0,0,0,0.8)] text-white overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+    <div className="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 touch-pan-y overscroll-contain">
+      <div className="bg-[#090e18] border border-slate-700/80 rounded-xl max-w-3xl w-full flex flex-col max-h-[90dvh] shadow-[0_0_50px_rgba(0,0,0,0.8)] text-white overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-800 bg-slate-950/80 flex items-center justify-between">
           <div className="flex items-center gap-3">
@@ -148,7 +148,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
         </div>
 
         {/* List Content */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+        <div
+          className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain p-4 sm:p-5"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
           {isLoadingS8 && selectedGroup === 'sector8' && !sector8Data ? (
             <div className="py-12 text-center font-mono text-sm text-slate-400 animate-pulse">
               SYNCHRONIZING SECTOR 8 TOURNAMENT INTEL...

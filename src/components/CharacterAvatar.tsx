@@ -17,6 +17,221 @@ const SIZE_MAP = {
   xl: 'w-20 h-20',
 };
 
+type Archetype = 'ode' | 'alagbede' | 'eso' | 'omooya';
+
+/** Every HeroId, including the legacy aliases, maps to one of four portraits. */
+function resolveArchetype(id: string): Archetype {
+  switch (id) {
+    case 'sniper':
+    case 'valkyrie':
+    case 'mirage':
+    case 'raven':
+      return 'ode';
+    case 'shotgun':
+    case 'sparkle':
+    case 'titan':
+      return 'alagbede';
+    case 'marksman':
+    case 'bastion':
+      return 'omooya';
+    default:
+      return 'eso';
+  }
+}
+
+/**
+ * Front-facing face shared by all four portraits. Includes ila, the Yoruba
+ * facial marks (three short strokes on each cheek, in the pele style).
+ */
+const Face: React.FC<{ skin: string; shade: string; gid: string }> = ({ skin, shade, gid }) => (
+  <g>
+    <defs>
+      <radialGradient id={gid} cx="40%" cy="35%" r="75%">
+        <stop offset="0" stopColor={skin} />
+        <stop offset="1" stopColor={shade} />
+      </radialGradient>
+    </defs>
+    {/* neck */}
+    <path d="M27 36 L27 47 Q32 50 37 47 L37 36 Z" fill={shade} />
+    {/* ears */}
+    <ellipse cx="21.8" cy="30" rx="1.9" ry="3.1" fill={shade} />
+    <ellipse cx="42.2" cy="30" rx="1.9" ry="3.1" fill={shade} />
+    {/* head */}
+    <ellipse cx="32" cy="29" rx="10" ry="12.2" fill={`url(#${gid})`} />
+    {/* eyes */}
+    <path d="M25.4 29.6 Q28 27.6 30.6 29.6 Q28 31.2 25.4 29.6Z" fill="#f4ece0" />
+    <path d="M33.4 29.6 Q36 27.6 38.6 29.6 Q36 31.2 33.4 29.6Z" fill="#f4ece0" />
+    <circle cx="28" cy="29.5" r="1.15" fill="#1b0f08" />
+    <circle cx="36" cy="29.5" r="1.15" fill="#1b0f08" />
+    <circle cx="28.4" cy="29.1" r="0.35" fill="#fff" />
+    <circle cx="36.4" cy="29.1" r="0.35" fill="#fff" />
+    {/* brows */}
+    <path d="M24.8 26.9 Q28 25.3 31 26.6" stroke="#1b0f08" strokeWidth="1.1" fill="none" strokeLinecap="round" />
+    <path d="M33 26.6 Q36 25.3 39.2 26.9" stroke="#1b0f08" strokeWidth="1.1" fill="none" strokeLinecap="round" />
+    {/* nose and mouth */}
+    <path d="M32 30.4 L30.9 34.6 Q32 35.6 33.1 34.6" stroke={shade} strokeWidth="1" fill="none" strokeLinecap="round" />
+    <path d="M28.8 38.4 Q32 39.8 35.2 38.4" stroke="#2a120c" strokeWidth="1" fill="none" strokeLinecap="round" />
+    {/* ila */}
+    <g stroke="#1b0f08" strokeOpacity="0.55" strokeWidth="0.8" strokeLinecap="round">
+      <path d="M24.2 33.2 L26.4 34.6" />
+      <path d="M24 35.1 L26.2 36.5" />
+      <path d="M24.3 37 L26.4 38.2" />
+      <path d="M39.8 33.2 L37.6 34.6" />
+      <path d="M40 35.1 L37.8 36.5" />
+      <path d="M39.7 37 L37.6 38.2" />
+    </g>
+  </g>
+);
+
+const OdePortrait: React.FC = () => (
+  <svg viewBox="0 0 64 64" className="w-full h-full" fill="none">
+    <defs>
+      <linearGradient id="ode-body" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#2f4d38" />
+        <stop offset="1" stopColor="#12231a" />
+      </linearGradient>
+    </defs>
+    {/* tunic */}
+    <path d="M8 64 C8 52 19 46 32 46 C45 46 56 52 56 64 Z" fill="url(#ode-body)" stroke="#0b1710" strokeWidth="1" />
+    {/* leaf mantle */}
+    <g fill="#3f7a47" stroke="#16301f" strokeWidth="0.6">
+      <ellipse cx="14" cy="52" rx="7" ry="2.8" transform="rotate(-28 14 52)" />
+      <ellipse cx="11" cy="57" rx="7" ry="2.8" transform="rotate(-18 11 57)" fill="#2f5d3a" />
+      <ellipse cx="50" cy="52" rx="7" ry="2.8" transform="rotate(28 50 52)" />
+      <ellipse cx="53" cy="57" rx="7" ry="2.8" transform="rotate(18 53 57)" fill="#2f5d3a" />
+    </g>
+    {/* bandolier with cowries */}
+    <path d="M19 48 L45 64" stroke="#5b3a22" strokeWidth="3.4" />
+    <g fill="#f1e6c8">
+      <ellipse cx="25" cy="52" rx="1.5" ry="1" transform="rotate(32 25 52)" />
+      <ellipse cx="30" cy="55.4" rx="1.5" ry="1" transform="rotate(32 30 55.4)" />
+      <ellipse cx="35" cy="58.8" rx="1.5" ry="1" transform="rotate(32 35 58.8)" />
+      <ellipse cx="40" cy="62" rx="1.5" ry="1" transform="rotate(32 40 62)" />
+    </g>
+    <Face skin="#6b432a" shade="#4a2d1b" gid="ode-skin" />
+    {/* abeti aja cap with dog-ear flaps */}
+    <path d="M21.4 25 L19.2 36 Q22 38.4 24.2 34 L24.4 25Z" fill="#16301f" stroke="#0b1710" strokeWidth="0.6" />
+    <path d="M42.6 25 L44.8 36 Q42 38.4 39.8 34 L39.6 25Z" fill="#16301f" stroke="#0b1710" strokeWidth="0.6" />
+    <path d="M21 26 C20 13 27 9.5 32 9.5 C37 9.5 44 13 43 26 C39 21.6 25 21.6 21 26Z" fill="#1f3d2b" stroke="#0b1710" strokeWidth="0.8" />
+    <path d="M24 19.4 Q32 15.6 40 19.4" stroke="#c8923a" strokeWidth="1.1" fill="none" />
+    <circle cx="32" cy="15.6" r="1.3" fill="#c8923a" />
+    <path d="M22.4 26.6 Q32 22 41.6 26.6" stroke="#000" strokeOpacity="0.3" strokeWidth="1.8" fill="none" />
+  </svg>
+);
+
+const AlagbedePortrait: React.FC = () => (
+  <svg viewBox="0 0 64 64" className="w-full h-full" fill="none">
+    <defs>
+      <linearGradient id="alag-body" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#4a3526" />
+        <stop offset="1" stopColor="#1f140d" />
+      </linearGradient>
+      <radialGradient id="alag-iron" cx="35%" cy="30%" r="80%">
+        <stop offset="0" stopColor="#9ca3af" />
+        <stop offset="1" stopColor="#3b3f48" />
+      </radialGradient>
+    </defs>
+    {/* leather vest, bare chest */}
+    <path d="M4 64 C4 50 17 45 32 45 C47 45 60 50 60 64 Z" fill="url(#alag-body)" stroke="#120a06" strokeWidth="1" />
+    <path d="M25 46 L32 57 L39 46 Z" fill="#4a2c1c" />
+    <path d="M20 48 L28 64 M44 48 L36 64" stroke="#1a110b" strokeWidth="2.6" />
+    {/* iron pauldrons, forge-red rims, rivets */}
+    {[13, 51].map((cx) => (
+      <g key={cx}>
+        <circle cx={cx} cy="53" r="8" fill="url(#alag-iron)" stroke="#ef4444" strokeOpacity="0.85" strokeWidth="1.4" />
+        <g fill="#e5e7eb">
+          <circle cx={cx - 4} cy="49.5" r="0.8" />
+          <circle cx={cx + 4} cy="49.5" r="0.8" />
+          <circle cx={cx - 4} cy="56.5" r="0.8" />
+          <circle cx={cx + 4} cy="56.5" r="0.8" />
+        </g>
+      </g>
+    ))}
+    <Face skin="#4a2c1c" shade="#2f1a10" gid="alag-skin" />
+    {/* beard */}
+    <path d="M22.6 32.6 Q23 45 32 46.2 Q41 45 41.4 32.6 Q38.6 40.6 32 40.6 Q25.4 40.6 22.6 32.6Z" fill="#140b07" />
+    <path d="M29 38.8 Q32 40 35 38.8" stroke="#4a2c1c" strokeWidth="0.9" fill="none" strokeLinecap="round" />
+    {/* red and black headband */}
+    <path d="M21.6 22.6 Q32 18 42.4 22.6 L42.4 26.4 Q32 21.8 21.6 26.4Z" fill="#b91c1c" />
+    <path d="M21.6 24.6 Q32 20 42.4 24.6" stroke="#0f0f12" strokeWidth="1.2" fill="none" />
+    <path d="M21.6 24.4 L16.6 28 M21.8 25.8 L17.4 31" stroke="#b91c1c" strokeWidth="1.8" strokeLinecap="round" />
+    {/* soot smudge and forge glow */}
+    <ellipse cx="38.6" cy="32" rx="2.6" ry="1.4" fill="#000" fillOpacity="0.28" />
+  </svg>
+);
+
+const EsoPortrait: React.FC = () => (
+  <svg viewBox="0 0 64 64" className="w-full h-full" fill="none">
+    <defs>
+      <linearGradient id="eso-body" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#26407a" />
+        <stop offset="1" stopColor="#101c40" />
+      </linearGradient>
+      <clipPath id="eso-clip">
+        <path d="M8 64 C8 52 19 46 32 46 C45 46 56 52 56 64 Z" />
+      </clipPath>
+    </defs>
+    <path d="M8 64 C8 52 19 46 32 46 C45 46 56 52 56 64 Z" fill="url(#eso-body)" stroke="#0a1230" strokeWidth="1" />
+    {/* aso-oke strips */}
+    <g clipPath="url(#eso-clip)">
+      {[11, 17, 23, 41, 47, 53].map((x, i) => (
+        <rect key={x} x={x} y="46" width="2.2" height="20" fill={i % 3 === 1 ? '#f1f5f9' : i % 3 === 2 ? '#be123c' : '#38bdf8'} fillOpacity="0.7" />
+      ))}
+    </g>
+    {/* white collar */}
+    <path d="M23.4 46 Q32 53 40.6 46 L40.6 49.6 Q32 56.4 23.4 49.6Z" fill="#f1f5f9" stroke="#94a3b8" strokeWidth="0.6" />
+    {/* oshe, the double-headed axe, as a chest emblem */}
+    <g transform="translate(32 59)">
+      <path d="M0 -4 L0 4" stroke="#e7c27a" strokeWidth="1" strokeLinecap="round" />
+      <path d="M0 -2.6 L-4 -4.2 L-3.4 0.2Z" fill="#e7c27a" />
+      <path d="M0 -2.6 L4 -4.2 L3.4 0.2Z" fill="#e7c27a" />
+    </g>
+    <Face skin="#7a4a30" shade="#523020" gid="eso-skin" />
+    {/* fila cap, folded to one side */}
+    <path d="M21.6 26 C20.6 12 34 7 43 13 C48 17 46.6 24 43.6 26.6 C38.6 22.4 27 22.2 21.6 26Z" fill="#1e3a8a" stroke="#0a1230" strokeWidth="0.8" />
+    <path d="M40 12.8 C47 13 51 20 47.6 28.4 C46 24.4 43.6 20.2 40.6 18Z" fill="#2d4fb0" stroke="#0a1230" strokeWidth="0.6" />
+    <path d="M24 21 Q32 17.4 41 20" stroke="#38bdf8" strokeWidth="1.1" fill="none" />
+    <path d="M22.4 26.8 Q32 22.4 42 26.4" stroke="#000" strokeOpacity="0.3" strokeWidth="1.8" fill="none" />
+  </svg>
+);
+
+const OmoOyaPortrait: React.FC = () => (
+  <svg viewBox="0 0 64 64" className="w-full h-full" fill="none">
+    <defs>
+      <linearGradient id="oya-body" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stopColor="#6b1a2e" />
+        <stop offset="1" stopColor="#2b0716" />
+      </linearGradient>
+      <linearGradient id="oya-amber" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0" stopColor="#fbbf24" />
+        <stop offset="1" stopColor="#92560a" />
+      </linearGradient>
+      <radialGradient id="oya-gele" cx="30%" cy="25%" r="85%">
+        <stop offset="0" stopColor="#be185d" />
+        <stop offset="1" stopColor="#4c1d95" />
+      </radialGradient>
+    </defs>
+    {/* wrapper over the shoulders */}
+    <path d="M8 64 C8 52 19 46 32 46 C45 46 56 52 56 64 Z" fill="url(#oya-body)" stroke="#1a040c" strokeWidth="1" />
+    <path d="M14 52 Q24 56 34 52 M12 58 Q24 62 38 57 M42 52 Q48 54 52 52" stroke="#000" strokeOpacity="0.3" strokeWidth="0.9" fill="none" />
+    {/* amber collar */}
+    <path d="M22.4 46 Q32 55 41.6 46 L41.6 49.8 Q32 59 22.4 49.8Z" fill="url(#oya-amber)" stroke="#2b1204" strokeWidth="0.7" />
+    {/* buffalo-horn crescents at the shoulders */}
+    <path d="M10 54 Q8 47 15 45" stroke="#f5e6c8" strokeWidth="2.2" strokeLinecap="round" fill="none" />
+    <path d="M54 54 Q56 47 49 45" stroke="#f5e6c8" strokeWidth="2.2" strokeLinecap="round" fill="none" />
+    <Face skin="#8a5636" shade="#5b3822" gid="oya-skin" />
+    {/* gold earrings */}
+    <circle cx="21.8" cy="33.6" r="1.4" fill="#fbbf24" />
+    <circle cx="42.2" cy="33.6" r="1.4" fill="#fbbf24" />
+    <path d="M28.8 38.1 Q32 40 35.2 38.1 Q32 39.1 28.8 38.1Z" fill="#9f1239" />
+    {/* gele */}
+    <path d="M12 12 C8 7 11 1.5 19 4 L23 10Z" fill="#4c1d95" stroke="#2a0e55" strokeWidth="0.6" />
+    <path d="M16 25 C13 9 25 3 32 3 C39 3 51 9 48 25 C44 19 20 19 16 25Z" fill="url(#oya-gele)" stroke="#2a0e55" strokeWidth="0.8" />
+    <path d="M18 18 Q32 8 46 18 M19 22 Q32 13 45 22 M23 12 Q32 7 41 12" stroke="#000" strokeOpacity="0.28" strokeWidth="0.9" fill="none" />
+    <path d="M16.6 24.4 C21 20 43 20 47.4 24.4" stroke="#f59e0b" strokeWidth="1" fill="none" />
+  </svg>
+);
+
 export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   heroId = 'assault',
   size = 'md',
@@ -24,186 +239,57 @@ export const CharacterAvatar: React.FC<CharacterAvatarProps> = ({
   className = '',
   showBadge = false,
 }) => {
-  const normalizedId = (heroId || 'assault').toLowerCase();
+  const arch = resolveArchetype((heroId || 'assault').toString().toLowerCase());
 
-  // Distinct operative styling & SVG vectors for tactical in-game characters
-  const getOperativeVisual = () => {
-    switch (normalizedId) {
-      case 'sniper':
-        return {
-          title: 'Ghost Recon',
-          role: 'Long Range Scout',
-          accentColor: '#38bdf8', // Sky blue
-          bgGradient: 'from-sky-950 via-slate-900 to-[#050b14]',
-          borderColor: 'border-sky-500/50',
-          glow: 'rgba(56, 189, 248, 0.4)',
-          svg: (
-            <svg viewBox="0 0 64 64" className="w-full h-full" fill="none">
-              {/* Tactical Hood / Cowl */}
-              <path
-                d="M16 60 C16 42 22 28 32 12 C42 28 48 42 48 60 Z"
-                fill="#0f172a"
-                stroke="#1e293b"
-                strokeWidth="1.5"
-              />
-              <path
-                d="M20 58 C22 46 26 30 32 20 C38 30 42 46 44 58 Z"
-                fill="#1e293b"
-              />
-              {/* Balaclava / Face Mask */}
-              <ellipse cx="32" cy="38" rx="10" ry="12" fill="#090d16" />
-              {/* Cybernetic Sniper Visor / Lens */}
-              <rect x="24" y="32" width="16" height="6" rx="3" fill="#0284c7" stroke="#38bdf8" strokeWidth="1.5" />
-              {/* Optical Monocle Crosshair on Right Eye */}
-              <circle cx="37" cy="35" r="4.5" fill="#38bdf8" fillOpacity="0.8" stroke="#ffffff" strokeWidth="1" />
-              <line x1="37" y1="29" x2="37" y2="41" stroke="#0369a1" strokeWidth="1" />
-              <line x1="31" y1="35" x2="43" y2="35" stroke="#0369a1" strokeWidth="1" />
-              {/* Tactical Headset Antenna */}
-              <line x1="22" y1="34" x2="16" y2="18" stroke="#38bdf8" strokeWidth="1.5" strokeLinecap="round" />
-              <circle cx="16" cy="18" r="1.5" fill="#38bdf8" />
-              {/* Respirator Vent Lines */}
-              <line x1="30" y1="44" x2="34" y2="44" stroke="#475569" strokeWidth="1" />
-              <line x1="29" y1="46" x2="35" y2="46" stroke="#475569" strokeWidth="1" />
-            </svg>
-          ),
-        };
+  // Accent colours match HERO_DEFINITIONS so the HUD, portraits and in-game sprites agree.
+  const operative = {
+    ode: {
+      title: 'Ọdẹ, the Hunter',
+      accentColor: '#10b981',
+      bgGradient: 'from-emerald-950 via-slate-900 to-[#050b14]',
+      borderColor: 'border-emerald-500/50',
+      glow: 'rgba(16, 185, 129, 0.4)',
+      portrait: <OdePortrait />,
+    },
+    alagbede: {
+      title: 'Alágbẹ̀dẹ, the Blacksmith',
+      accentColor: '#ef4444',
+      bgGradient: 'from-red-950 via-slate-900 to-[#140505]',
+      borderColor: 'border-red-500/50',
+      glow: 'rgba(239, 68, 68, 0.4)',
+      portrait: <AlagbedePortrait />,
+    },
+    eso: {
+      title: 'Eṣo, Imperial Cavalry',
+      accentColor: '#38bdf8',
+      bgGradient: 'from-sky-950 via-slate-900 to-[#050b14]',
+      borderColor: 'border-sky-500/50',
+      glow: 'rgba(56, 189, 248, 0.4)',
+      portrait: <EsoPortrait />,
+    },
+    omooya: {
+      title: 'Ọmọ Ọya, Child of the Storm',
+      accentColor: '#f59e0b',
+      bgGradient: 'from-amber-950 via-slate-900 to-[#140a05]',
+      borderColor: 'border-amber-500/50',
+      glow: 'rgba(245, 158, 11, 0.4)',
+      portrait: <OmoOyaPortrait />,
+    },
+  }[arch];
 
-      case 'shotgun':
-        return {
-          title: 'Breacher Juggernaut',
-          role: 'Heavy CQB',
-          accentColor: '#f97316', // Orange
-          bgGradient: 'from-amber-950 via-slate-900 to-[#140a05]',
-          borderColor: 'border-orange-500/50',
-          glow: 'rgba(249, 115, 22, 0.4)',
-          svg: (
-            <svg viewBox="0 0 64 64" className="w-full h-full" fill="none">
-              {/* Heavy Ballistic Shoulder Armor */}
-              <path
-                d="M12 60 L18 42 L32 38 L46 42 L52 60 Z"
-                fill="#1c1917"
-                stroke="#292524"
-                strokeWidth="1.5"
-              />
-              {/* Reinforced Blast Helmet */}
-              <path
-                d="M18 36 C18 18 24 10 32 10 C40 10 46 18 46 36 Z"
-                fill="#292524"
-                stroke="#ea580c"
-                strokeWidth="1.5"
-              />
-              {/* Face Guard Blast Shield */}
-              <polygon points="22,30 42,30 39,46 25,46" fill="#0c0a09" stroke="#78716c" strokeWidth="1" />
-              {/* Amber Heavy Visor Slit */}
-              <rect x="25" y="32" width="14" height="4" rx="2" fill="#f97316" stroke="#fbbf24" strokeWidth="1" />
-              {/* Heavy Dual Respirator Canisters */}
-              <circle cx="23" cy="46" r="4.5" fill="#44403c" stroke="#f97316" strokeWidth="1" />
-              <circle cx="41" cy="46" r="4.5" fill="#44403c" stroke="#f97316" strokeWidth="1" />
-              <circle cx="23" cy="46" r="2" fill="#1c1917" />
-              <circle cx="41" cy="46" r="2" fill="#1c1917" />
-              {/* Hazard Stripes on Helmet Crest */}
-              <line x1="30" y1="14" x2="34" y2="14" stroke="#fbbf24" strokeWidth="1.5" />
-              <line x1="29" y1="18" x2="35" y2="18" stroke="#fbbf24" strokeWidth="1.5" />
-            </svg>
-          ),
-        };
-
-      case 'marksman':
-        return {
-          title: 'Deadeye Elite',
-          role: 'Precision Skirmisher',
-          accentColor: '#ec4899', // Fuchsia / Rose
-          bgGradient: 'from-pink-950 via-slate-900 to-[#14060e]',
-          borderColor: 'border-pink-500/50',
-          glow: 'rgba(236, 72, 153, 0.4)',
-          svg: (
-            <svg viewBox="0 0 64 64" className="w-full h-full" fill="none">
-              {/* Stealth Cowl & Shoulders */}
-              <path
-                d="M14 60 C16 44 24 32 32 20 C40 32 48 44 50 60 Z"
-                fill="#18181b"
-                stroke="#27272a"
-                strokeWidth="1.5"
-              />
-              {/* Cybernetic Face Mask */}
-              <ellipse cx="32" cy="37" rx="11" ry="13" fill="#09090b" stroke="#3f3f46" strokeWidth="1" />
-              {/* High-Tech Dual Optical Goggles */}
-              <circle cx="27" cy="33" r="4.5" fill="#be185d" stroke="#f43f5e" strokeWidth="1.5" />
-              <circle cx="37" cy="33" r="4.5" fill="#be185d" stroke="#f43f5e" strokeWidth="1.5" />
-              <circle cx="27" cy="33" r="2" fill="#fda4af" />
-              <circle cx="37" cy="33" r="2" fill="#fda4af" />
-              <line x1="31.5" y1="33" x2="32.5" y2="33" stroke="#f43f5e" strokeWidth="1.5" />
-              {/* Neural Interface Temple Circuits */}
-              <path d="M19 28 L23 30 L21 34" stroke="#ec4899" strokeWidth="1" strokeLinecap="round" />
-              <path d="M45 28 L41 30 L43 34" stroke="#ec4899" strokeWidth="1" strokeLinecap="round" />
-              {/* Stealth Mouth Guard */}
-              <path d="M28 43 L32 45 L36 43" stroke="#e11d48" strokeWidth="1.5" strokeLinecap="round" />
-            </svg>
-          ),
-        };
-
-      case 'assault':
-      default:
-        return {
-          title: 'Vanguard Commando',
-          role: 'Tactical Assault',
-          accentColor: '#10b981', // Emerald green
-          bgGradient: 'from-emerald-950 via-slate-900 to-[#05140b]',
-          borderColor: 'border-emerald-500/50',
-          glow: 'rgba(16, 185, 129, 0.4)',
-          svg: (
-            <svg viewBox="0 0 64 64" className="w-full h-full" fill="none">
-              {/* Tactical Combat Vest */}
-              <path
-                d="M14 60 L20 40 L32 36 L44 40 L50 60 Z"
-                fill="#064e3b"
-                stroke="#047857"
-                strokeWidth="1.5"
-              />
-              {/* Ballistic Fast Helmet */}
-              <path
-                d="M18 34 C18 16 24 10 32 10 C40 10 46 16 46 34 Z"
-                fill="#022c22"
-                stroke="#10b981"
-                strokeWidth="1.5"
-              />
-              {/* Helmet NVG Shroud Bracket */}
-              <rect x="29" y="12" width="6" height="6" rx="1" fill="#047857" stroke="#34d399" strokeWidth="0.8" />
-              {/* Tactical Tinted Combat Visor */}
-              <polygon points="22,28 42,28 40,36 24,36" fill="#059669" stroke="#34d399" strokeWidth="1.5" />
-              {/* Specular Visor Reflection Highlight */}
-              <line x1="25" y1="30" x2="31" y2="30" stroke="#a7f3d0" strokeWidth="1.5" strokeLinecap="round" />
-              {/* Tactical Half-Mask Comms Respirator */}
-              <polygon points="24,37 40,37 36,48 28,48" fill="#0f172a" stroke="#1e293b" strokeWidth="1" />
-              <circle cx="32" cy="43" r="2" fill="#059669" />
-              {/* Boom Microphone */}
-              <path d="M22 36 L21 44 L25 45" stroke="#34d399" strokeWidth="1" strokeLinecap="round" />
-            </svg>
-          ),
-        };
-    }
-  };
-
-  const operative = getOperativeVisual();
   const sizeClass = SIZE_MAP[size] || SIZE_MAP.md;
 
   return (
     <div
       className={`relative rounded-xl border bg-gradient-to-b ${operative.bgGradient} ${operative.borderColor} overflow-hidden shrink-0 flex items-center justify-center select-none shadow-md ${sizeClass} ${className}`}
-      style={{
-        boxShadow: `0 0 10px ${operative.glow}`,
-      }}
+      style={{ boxShadow: `0 0 10px ${operative.glow}` }}
       title={callsign ? `${callsign} (${operative.title})` : operative.title}
     >
-      {/* Background Micro-Hex Texture */}
-      <div className="absolute inset-0 opacity-15 bg-[radial-gradient(#ffffff_1px,transparent_1px)] [background-size:6px_6px] pointer-events-none" />
+      {/* Soft top light so the bust reads as lit from above */}
+      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_0%,rgba(255,255,255,0.14),transparent_65%)] pointer-events-none" />
 
-      {/* Operative Vector Avatar */}
-      <div className="relative z-10 w-full h-full p-0.5 flex items-center justify-center">
-        {operative.svg}
-      </div>
+      <div className="relative z-10 w-full h-full flex items-end justify-center">{operative.portrait}</div>
 
-      {/* Role / Class Color Indicator Corner Pip */}
       {showBadge && (
         <span
           className="absolute bottom-0 right-0 w-2 h-2 rounded-tl border-t border-l border-slate-900"

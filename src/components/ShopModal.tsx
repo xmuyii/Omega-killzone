@@ -140,9 +140,10 @@ export const ShopModal: React.FC<ShopModalProps> = ({
   return (
     <div
       id="shop-modal-overlay"
-      className="fixed inset-0 z-50 bg-[#04060d]/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto font-sans select-none"
+      className="fixed inset-0 z-50 bg-[#04060d]/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto touch-pan-y overscroll-contain font-sans"
+      style={{ WebkitOverflowScrolling: 'touch' }}
     >
-      <div className="bg-slate-950/95 border border-amber-500/40 rounded-2xl w-full max-w-4xl p-5 sm:p-7 shadow-[0_0_50px_rgba(245,158,11,0.2)] relative overflow-hidden backdrop-blur-xl my-auto">
+      <div className="bg-slate-950/95 border border-amber-500/40 rounded-2xl w-full max-w-4xl max-h-[90dvh] flex flex-col p-4 sm:p-7 shadow-[0_0_50px_rgba(245,158,11,0.2)] relative overflow-y-auto touch-pan-y overscroll-contain backdrop-blur-xl my-auto">
         {/* Ambient Top Glow Strip */}
         <div className="absolute top-0 left-0 right-0 h-1 bg-gradient-to-r from-amber-500 via-sky-400 to-emerald-400 shadow-[0_0_15px_rgba(245,158,11,0.6)]" />
 

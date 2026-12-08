@@ -35,6 +35,7 @@ import { LeaderboardModal } from './components/LeaderboardModal';
 import { OperativeAuthModal } from './components/OperativeAuthModal';
 import { OnboardingModal, ONBOARDING_STORAGE_KEY } from './components/OnboardingModal';
 import { ControlCalibrationPanel } from './components/ControlCalibrationPanel';
+import { MatchLobbyModal, MultiplayerMatchStartPayload } from './components/MatchLobbyModal';
 import { ControlsConfig, getControlsConfig, saveControlsConfig } from './game/controlsConfig';
 import { isBotPlayer } from './game/botUtils';
 import { OrientationGuard } from './components/OrientationGuard';
@@ -142,8 +143,18 @@ export default function App() {
   const [isCalibrationModalOpen, setIsCalibrationModalOpen] = useState<boolean>(false);
   const [menuViewRequest, setMenuViewRequest] = useState<{ view: MenuView; nonce: number } | null>(null);
 
-  // Modals
+  // Modals & Pause State
+  const [isSatOpen, setIsSatOpen] = useState<boolean>(false);
   const [showDeployModal, setShowDeployModal] = useState<boolean>(false);
+  const [onlineQueueConfig, setOnlineQueueConfig] = useState<{
+    mapId: MapId;
+    gameMode: GameMode;
+    roomId?: string;
+    team?: TeamId;
+  } | null>(null);
+  const [matchModeType, setMatchModeType] = useState<'solo' | 'multiplayer'>('solo');
+  const [pingMs, setPingMs] = useState<number>(0);
+
   const [showLastWeekWinners, setShowLastWeekWinners] = useState<boolean>(() => {
     try {
       const hasCompletedOnboarding = Boolean(localStorage.getItem(ONBOARDING_STORAGE_KEY));
@@ -156,7 +167,7 @@ export default function App() {
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isScoreboardOpen, setIsScoreboardOpen] = useState<boolean>(false);
 
-  // Refs for 60fps engine loop & latest auth state
+  // Refs for 60fps engine loop & latest auth/multiplayer state
   const playerNameRef = useRef<string>(playerName);
   const currentHeroIdRef = useRef<HeroId>(currentHeroId);
   const authTokenRef = useRef<string | null>(authToken);
@@ -164,6 +175,10 @@ export default function App() {
   const pendingRunRef = useRef<{ summary: SoloMatchSummary; heroUsed: HeroId; activeRoomId: string } | null>(null);
   const playerIdRef = useRef<string>('solo-local-player');
   const worldStateRef = useRef<GameWorldState | null>(null);
+  const remoteWorldRef = useRef<GameWorldState | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const matchModeTypeRef = useRef<'solo' | 'multiplayer'>('solo');
+  const isPausedRef = useRef<boolean>(false);
   const wallsRef = useRef<Wall[]>([]);
   const bushesRef = useRef<Bush[]>([]);
   const keysPressed = useRef<Record<string, boolean>>({});
@@ -218,14 +233,31 @@ export default function App() {
     }
   }, [fetchLeaderboard, playerName]);
 
-  // Lock document scrolling ONLY during active arena gameplay
+  const isAnyOverlayOpen =
+    isSatOpen ||
+    isCalibrationModalOpen ||
+    isShopOpen ||
+    isLeaderboardOpen ||
+    isAuthModalOpen ||
+    isHeroSelectOpen ||
+    isScoreboardOpen ||
+    isOnboardingOpen ||
+    showLastWeekWinners ||
+    Boolean(matchSummary);
+
   useEffect(() => {
-    const activeArena = hasJoined && !matchSummary;
+    isPausedRef.current = isAnyOverlayOpen;
+    matchModeTypeRef.current = matchModeType;
+  }, [isAnyOverlayOpen, matchModeType]);
+
+  // Lock document scrolling ONLY during active unpaused arena combat so pause menus & modals scroll cleanly on mobile
+  useEffect(() => {
+    const activeArena = hasJoined && !isAnyOverlayOpen;
     document.body.classList.toggle('in-arena', activeArena);
     return () => {
       document.body.classList.remove('in-arena');
     };
-  }, [hasJoined, matchSummary]);
+  }, [hasJoined, isAnyOverlayOpen]);
 
   const handleUpdateControlsConfig = useCallback((next: ControlsConfig) => {
     const saved = saveControlsConfig(next);
@@ -423,6 +455,19 @@ export default function App() {
         }
       );
 
+      if (wsRef.current) {
+        try {
+          wsRef.current.close();
+        } catch {}
+        wsRef.current = null;
+      }
+      remoteWorldRef.current = null;
+      setMatchModeType('solo');
+      matchModeTypeRef.current = 'solo';
+      setOnlineQueueConfig(null);
+      setIsSatOpen(false);
+      setPingMs(0);
+
       engineRef.current = engine;
       playerIdRef.current = engine.localPlayerId;
       wallsRef.current = engine.walls;
@@ -439,13 +484,116 @@ export default function App() {
     [syncMatchScoreToLeaderboard]
   );
 
+  // Enter Live Shared WebSocket Arena from MatchLobbyModal
+  const handleStartOnlineMatch = useCallback(
+    (payload: MultiplayerMatchStartPayload) => {
+      requestLandscapeMode().catch(() => {});
+
+      engineRef.current = null;
+      if (wsRef.current && wsRef.current !== payload.ws) {
+        try {
+          wsRef.current.close();
+        } catch {}
+      }
+
+      wsRef.current = payload.ws;
+      remoteWorldRef.current = payload.world;
+      worldStateRef.current = payload.world;
+      playerIdRef.current = payload.playerId;
+      wallsRef.current = payload.walls;
+      bushesRef.current = payload.bushes;
+      matchModeTypeRef.current = 'multiplayer';
+
+      const activeName = (playerNameRef.current || 'OPERATIVE').trim().slice(0, 16);
+      const activeRoom = payload.roomId;
+
+      setMatchModeType('multiplayer');
+      setOnlineQueueConfig(null);
+      setIsSatOpen(false);
+      setPlayerId(payload.playerId);
+      setRoomId(payload.roomId);
+      setMapId(payload.mapId);
+      setGameMode(payload.gameMode);
+      setWalls(payload.walls);
+      setBushes(payload.bushes);
+      setWorldState(payload.world);
+      setMatchSummary(null);
+      setLastKillEvent(null);
+      setActiveStreakEvent(null);
+      setSyncedRank(null);
+      setIsScoreboardOpen(false);
+      setHasJoined(true);
+
+      const ws = payload.ws;
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data);
+          if (msg.type === 'world_update' && msg.world) {
+            remoteWorldRef.current = msg.world;
+            worldStateRef.current = msg.world;
+          } else if (msg.type === 'kill' && msg.kill) {
+            const kill: KillEvent = msg.kill;
+            setLastKillEvent(kill);
+            if (kill.killerId === playerIdRef.current) {
+              sounds.playKill();
+              const target = remoteWorldRef.current?.players?.[kill.victimId];
+              if (target && rendererRef.current) {
+                const vHero = HERO_DEFINITIONS[kill.victimHero] || HERO_DEFINITIONS.assault;
+                rendererRef.current.addJuicyKillSplatter(target.x, target.y, vHero.color);
+              }
+            }
+          } else if (msg.type === 'streak' && msg.streak) {
+            setActiveStreakEvent(msg.streak);
+          } else if (msg.type === 'shot_fx') {
+            const isLocal = msg.shooterId === playerIdRef.current;
+            if (isLocal || Math.random() < 0.45) {
+              sounds.playGunshot(msg.heroId || 'assault', isLocal);
+            }
+            rendererRef.current?.addMuzzleFlash(msg.x, msg.y, msg.angle, msg.color);
+          } else if (msg.type === 'damage_fx') {
+            sounds.playHit(Boolean(msg.isArmor));
+            rendererRef.current?.addDamageText(msg.x, msg.y, Math.round(msg.damage || 1), Boolean(msg.isArmor));
+            rendererRef.current?.addImpactSparks(msg.x, msg.y, '#ef4444');
+          } else if (msg.type === 'explosion_fx') {
+            rendererRef.current?.addImpactSparks(msg.x, msg.y, '#f97316');
+          } else if (msg.type === 'pong' && typeof msg.clientTime === 'number') {
+            setPingMs(Math.max(1, Math.round(Date.now() - msg.clientTime)));
+          } else if (msg.type === 'match_ended' && msg.summary) {
+            setMatchSummary(msg.summary);
+            syncMatchScoreToLeaderboard(msg.summary, activeName, currentHeroIdRef.current, activeRoom);
+          }
+        } catch {
+          // ignore malformed packets
+        }
+      };
+
+      ws.onclose = () => {
+        if (wsRef.current === ws) {
+          wsRef.current = null;
+        }
+      };
+    },
+    [syncMatchScoreToLeaderboard]
+  );
+
   const handleFinishAndSync = useCallback(() => {
     engineRef.current?.finishAndSyncEarly();
   }, []);
 
   const handleReturnToMenu = useCallback(() => {
+    if (wsRef.current) {
+      try {
+        wsRef.current.close();
+      } catch {}
+      wsRef.current = null;
+    }
+    remoteWorldRef.current = null;
     engineRef.current = null;
     worldStateRef.current = null;
+    setMatchModeType('solo');
+    matchModeTypeRef.current = 'solo';
+    setOnlineQueueConfig(null);
+    setIsSatOpen(false);
     setHasJoined(false);
     setWorldState(null);
     setMatchSummary(null);
@@ -460,22 +608,50 @@ export default function App() {
       localStorage.setItem('be_hero_id', heroId);
     } catch {}
     engineRef.current?.selectHero(heroId);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'select_hero', heroId }));
+    }
   }, []);
 
   const handleUseAbility = useCallback(() => {
+    if (matchModeTypeRef.current === 'multiplayer') {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'use_ability' }));
+        sounds.playAbility();
+      }
+      return;
+    }
     if (!engineRef.current) return;
     engineRef.current.useAbility();
     sounds.playAbility();
   }, []);
 
   const handleReload = useCallback(() => {
+    if (matchModeTypeRef.current === 'multiplayer') {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'reload' }));
+        sounds.playReload();
+      }
+      return;
+    }
     if (!engineRef.current) return;
     engineRef.current.reload();
     sounds.playReload();
   }, []);
 
   const handleDeployTurret = useCallback(() => {
-    if (!engineRef.current || turretInventory <= 0) return;
+    if (turretInventory <= 0) return;
+    if (matchModeTypeRef.current === 'multiplayer') {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'place_turret' }));
+        const nextCount = Math.max(0, turretInventory - 1);
+        setTurretInventory(nextCount);
+        setTurretInventoryState(nextCount);
+        sounds.playAbility();
+      }
+      return;
+    }
+    if (!engineRef.current) return;
     if (engineRef.current.deployTurret()) {
       const nextCount = Math.max(0, turretInventory - 1);
       setTurretInventory(nextCount);
@@ -485,6 +661,13 @@ export default function App() {
   }, [turretInventory]);
 
   const handleThrowGrenade = useCallback(() => {
+    if (matchModeTypeRef.current === 'multiplayer') {
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'throw_grenade' }));
+        sounds.playAbility();
+      }
+      return;
+    }
     if (!engineRef.current) return;
     if (engineRef.current.throwGrenade()) {
       sounds.playAbility();
@@ -571,12 +754,14 @@ export default function App() {
     };
   }, [handleDeployTurret, handleReload, handleSelectHero, handleThrowGrenade, handleToggleMute, handleUseAbility]);
 
-  // 60fps Solo Combat Simulation & Canvas Render Loop
+  // 60fps Combat Simulation (Solo & Live Multiplayer) & Canvas Render Loop
   useEffect(() => {
     if (!hasJoined) return;
     let animId: number;
     let lastFrameTime = performance.now();
     let lastHudSync = 0;
+    let lastWsInputSend = 0;
+    let lastPingSend = 0;
 
     const loop = (now: number) => {
       animId = requestAnimationFrame(loop);
@@ -584,23 +769,100 @@ export default function App() {
       const dt = Math.min(0.05, Math.max(0.001, (now - lastFrameTime) / 1000));
       lastFrameTime = now;
 
+      const myId = playerIdRef.current;
+      const isPaused = isPausedRef.current;
+
+      if (matchModeTypeRef.current === 'multiplayer') {
+        const latestWorld = remoteWorldRef.current;
+        if (!latestWorld) return;
+        const localPlayer = latestWorld.players[myId];
+
+        let moveX = 0;
+        let moveY = 0;
+        if (!isPaused) {
+          if (keysPressed.current['w'] || keysPressed.current['arrowup']) moveY -= 1;
+          if (keysPressed.current['s'] || keysPressed.current['arrowdown']) moveY += 1;
+          if (keysPressed.current['a'] || keysPressed.current['arrowleft']) moveX -= 1;
+          if (keysPressed.current['d'] || keysPressed.current['arrowright']) moveX += 1;
+
+          if (touchMove.current.x !== 0 || touchMove.current.y !== 0) {
+            moveX = touchMove.current.x;
+            moveY = touchMove.current.y;
+          }
+        }
+
+        let aimAngle = localPlayer?.angle || 0;
+        if (touchAimAngle.current !== null) {
+          aimAngle = touchAimAngle.current;
+        } else if (mousePos.current.x !== 0 || mousePos.current.y !== 0) {
+          aimAngle = Math.atan2(mousePos.current.y - window.innerHeight / 2, mousePos.current.x - window.innerWidth / 2);
+        } else if (moveX !== 0 || moveY !== 0) {
+          aimAngle = Math.atan2(moveY, moveX);
+        }
+
+        const ws = wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          if (now - lastWsInputSend >= 40) {
+            lastWsInputSend = now;
+            ws.send(
+              JSON.stringify({
+                type: 'input',
+                moveX,
+                moveY,
+                angle: aimAngle,
+                isSprint: !isPaused && Boolean(keysPressed.current['shift']),
+              })
+            );
+          }
+          if (now - lastPingSend >= 3000) {
+            lastPingSend = now;
+            ws.send(JSON.stringify({ type: 'ping', clientTime: Date.now() }));
+          }
+        }
+
+        if (now - lastHudSync >= 60) {
+          lastHudSync = now;
+          setWorldState(latestWorld);
+        }
+
+        if (rendererRef.current) {
+          const updatedLocal = latestWorld.players[myId];
+          const isRadarActive = updatedLocal?.abilityActive?.type === 'scan';
+          rendererRef.current.render(
+            myId,
+            latestWorld.players,
+            latestWorld.bullets,
+            latestWorld.pickups,
+            wallsRef.current,
+            bushesRef.current,
+            latestWorld.soundEchoes,
+            isRadarActive,
+            latestWorld.turrets,
+            latestWorld.safeZone,
+            undefined,
+            latestWorld.grenades
+          );
+        }
+        return;
+      }
+
+      // Solo Arena Engine Path
       const engine = engineRef.current;
       if (!engine) return;
-
-      const myId = playerIdRef.current;
       const localPlayer = engine.players[myId];
 
-      // 1. Gather Movement & Aim Input
       let moveX = 0;
       let moveY = 0;
-      if (keysPressed.current['w'] || keysPressed.current['arrowup']) moveY -= 1;
-      if (keysPressed.current['s'] || keysPressed.current['arrowdown']) moveY += 1;
-      if (keysPressed.current['a'] || keysPressed.current['arrowleft']) moveX -= 1;
-      if (keysPressed.current['d'] || keysPressed.current['arrowright']) moveX += 1;
+      if (!isPaused) {
+        if (keysPressed.current['w'] || keysPressed.current['arrowup']) moveY -= 1;
+        if (keysPressed.current['s'] || keysPressed.current['arrowdown']) moveY += 1;
+        if (keysPressed.current['a'] || keysPressed.current['arrowleft']) moveX -= 1;
+        if (keysPressed.current['d'] || keysPressed.current['arrowright']) moveX += 1;
 
-      if (touchMove.current.x !== 0 || touchMove.current.y !== 0) {
-        moveX = touchMove.current.x;
-        moveY = touchMove.current.y;
+        if (touchMove.current.x !== 0 || touchMove.current.y !== 0) {
+          moveX = touchMove.current.x;
+          moveY = touchMove.current.y;
+        }
       }
 
       let aimAngle = localPlayer?.angle || 0;
@@ -614,22 +876,20 @@ export default function App() {
         aimAngle = Math.atan2(moveY, moveX);
       }
 
-      const isSprint = Boolean(keysPressed.current['shift']);
-      engine.setLocalInput(moveX, moveY, aimAngle, isSprint);
-
-      // 2. Step Physics, AI Bots, Bullets, Grenades & Safezone
-      engine.tick(dt);
+      if (!isPaused) {
+        const isSprint = Boolean(keysPressed.current['shift']);
+        engine.setLocalInput(moveX, moveY, aimAngle, isSprint);
+        engine.tick(dt);
+      }
 
       const latestWorld = engine.getWorldState();
       worldStateRef.current = latestWorld;
 
-      // Throttle React HUD sync (~16Hz) while rendering canvas at 60fps
       if (now - lastHudSync >= 60) {
         lastHudSync = now;
         setWorldState(latestWorld);
       }
 
-      // 3. Render Canvas Game World
       if (rendererRef.current) {
         const updatedLocal = latestWorld.players[myId];
         const isRadarActive = updatedLocal?.abilityActive?.type === 'scan';
@@ -643,7 +903,9 @@ export default function App() {
           latestWorld.soundEchoes,
           isRadarActive,
           latestWorld.turrets,
-          latestWorld.safeZone
+          latestWorld.safeZone,
+          undefined,
+          latestWorld.grenades
         );
       }
     };
@@ -659,9 +921,11 @@ export default function App() {
     <div
       id="game-app-root"
       className={
-        hasJoined
+        hasJoined && !isAnyOverlayOpen
           ? 'relative w-screen h-dvh overflow-hidden bg-[#050506] text-slate-200 font-sans select-none flex flex-col'
-          : 'relative min-h-screen w-full overflow-x-hidden bg-[#050506] text-slate-200 font-sans select-none flex flex-col'
+          : hasJoined
+          ? 'relative w-screen h-dvh overflow-y-auto touch-pan-y bg-[#050506] text-slate-200 font-sans flex flex-col'
+          : 'relative min-h-screen w-full overflow-x-hidden bg-[#050506] text-slate-200 font-sans flex flex-col'
       }
       style={{
         backgroundImage: 'radial-gradient(#1a1a2e 1px, transparent 1px)',
@@ -692,7 +956,7 @@ export default function App() {
           hero={activeHero}
           kills={worldState?.recentKills || []}
           allPlayers={worldState?.players || {}}
-          ping={0}
+          ping={pingMs}
           roomId={roomId}
           isMuted={isMuted}
           gameMode={worldState?.gameMode || gameMode}
@@ -704,7 +968,10 @@ export default function App() {
           safeZone={worldState?.safeZone}
           matchTimeRemaining={worldState?.matchTimeRemaining}
           sectorMmoInfo={worldState?.sectorMmoInfo}
-          onFinishAndSync={handleFinishAndSync}
+          isMultiplayer={matchModeType === 'multiplayer'}
+          isSatOpen={isSatOpen}
+          onSatOpenChange={setIsSatOpen}
+          onFinishAndSync={matchModeType === 'solo' ? handleFinishAndSync : undefined}
           onOpenScoreboard={() => setIsScoreboardOpen(true)}
           onOpenLeaderboard={() => setIsLeaderboardOpen(true)}
           onOpenAuthModal={() => setIsAuthModalOpen(true)}
@@ -776,8 +1043,8 @@ export default function App() {
         />
       )}
 
-      {/* Mobile Touch Controls */}
-      {hasJoined && !matchSummary && (
+      {/* Mobile Touch Controls (Hidden while paused or inside modals so scrolling is unobstructed) */}
+      {hasJoined && !isAnyOverlayOpen && (
         <TouchControls
           onMove={(x, y) => {
             touchMove.current = { x, y };
@@ -855,6 +1122,7 @@ export default function App() {
               } catch {}
             }}
             onStartSoloMatch={(cfg) => startSoloMatch(cfg)}
+            onJoinOnlineMatch={(cfg) => setOnlineQueueConfig(cfg)}
             onRefreshLeaderboard={fetchLeaderboard}
             isRefreshingLeaderboard={isRefreshingLeaderboard}
             onOpenCustomLobby={() => setShowDeployModal(true)}
@@ -1013,24 +1281,47 @@ export default function App() {
         }
       />
 
+      {/* Shared Multiplayer Match Lobby & 60s Waiting List */}
+      <MatchLobbyModal
+        isOpen={Boolean(onlineQueueConfig)}
+        playerName={playerName}
+        heroId={currentHeroId}
+        gameMode={onlineQueueConfig?.gameMode || 'ffa'}
+        mapId={onlineQueueConfig?.mapId || 'cyber-complex'}
+        team={onlineQueueConfig?.team}
+        requestedRoomId={onlineQueueConfig?.roomId}
+        weaponId={equippedLoadout.weaponId}
+        effectId={equippedLoadout.effectId}
+        turretCount={turretInventory}
+        onCancel={() => setOnlineQueueConfig(null)}
+        onFallbackSolo={(cfg) => {
+          setOnlineQueueConfig(null);
+          startSoloMatch(cfg);
+        }}
+        onMatchStarted={handleStartOnlineMatch}
+      />
+
       {/* In-Match Control Calibration Modal (Accessible from SAT -> Controls) */}
       {isCalibrationModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 overflow-y-auto touch-pan-y overscroll-contain">
           <div className="bg-[#080d19] border border-sky-500/50 rounded-2xl max-w-2xl w-full max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden my-auto">
-            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-800 bg-slate-950/90 flex items-center justify-between">
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-800 bg-slate-950/90 flex items-center justify-between shrink-0">
               <span className="font-mono font-black text-sm uppercase text-white">
                 IN-MATCH CONTROL CALIBRATION
               </span>
               <button
                 type="button"
                 onClick={() => setIsCalibrationModalOpen(false)}
-                className="min-w-[40px] min-h-[40px] rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+                className="min-w-[44px] min-h-[44px] rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
                 aria-label="Close Calibration"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+            <div
+              className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain p-4 sm:p-5"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
               <ControlCalibrationPanel
                 config={controlsConfig}
                 onChange={handleUpdateControlsConfig}

@@ -41,6 +41,7 @@ interface MilitaryMainMenuProps {
   selectedHeroId: HeroId;
   onSelectHero: (heroId: HeroId) => void;
   onStartSoloMatch: (config: { mapId: MapId; gameMode: GameMode; roomId: string; team?: TeamId }) => void;
+  onJoinOnlineMatch?: (config: { mapId: MapId; gameMode: GameMode; roomId?: string; team?: TeamId }) => void;
   onRefreshLeaderboard?: () => void;
   isRefreshingLeaderboard?: boolean;
   onOpenShop: () => void;
@@ -109,6 +110,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
   selectedHeroId,
   onSelectHero,
   onStartSoloMatch,
+  onJoinOnlineMatch,
   onRefreshLeaderboard,
   isRefreshingLeaderboard = false,
   onOpenShop,
@@ -129,6 +131,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
   const [selectedMap, setSelectedMap] = useState<MapId>('cyber-complex');
   const [selectedMode, setSelectedMode] = useState<GameMode>('ffa');
   const [selectedTeam, setSelectedTeam] = useState<TeamId>('alpha');
+  const [customRoomCode, setCustomRoomCode] = useState<string>('');
   const [syncToSector8, setSyncToSector8] = useState<boolean>(false);
   const [editingName, setEditingName] = useState<string>(playerName);
   const [nameSavedNotice, setNameSavedNotice] = useState<boolean>(false);
@@ -425,6 +428,21 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
 
               {/* Action Buttons */}
               <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+                {onJoinOnlineMatch && (
+                  <button
+                    onClick={() =>
+                      onJoinOnlineMatch({
+                        mapId: 'cyber-complex',
+                        gameMode: 'ffa',
+                      })
+                    }
+                    className="min-h-[48px] px-6 sm:px-7 py-3.5 rounded-lg bg-amber-500 hover:bg-amber-400 active:scale-95 text-black font-black uppercase text-sm sm:text-base tracking-wider font-mono transition-all shadow-[0_0_25px_rgba(245,158,11,0.35)] flex items-center gap-2.5 cursor-pointer group whitespace-nowrap shrink-0"
+                  >
+                    <Users className="w-5 h-5 group-hover:scale-110 transition-transform" />
+                    <span>Join Online Match</span>
+                  </button>
+                )}
+
                 <button
                   onClick={() =>
                     onStartSoloMatch({
@@ -433,10 +451,14 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                       roomId: 'solo-ffa-blitz',
                     })
                   }
-                  className="min-h-[48px] px-6 sm:px-8 py-3.5 rounded-lg bg-amber-500 hover:bg-amber-400 active:scale-95 text-black font-black uppercase text-sm sm:text-base tracking-wider font-mono transition-all shadow-[0_0_25px_rgba(245,158,11,0.35)] flex items-center gap-2.5 cursor-pointer group whitespace-nowrap shrink-0"
+                  className={`min-h-[48px] px-5 py-3.5 rounded-lg active:scale-95 font-black uppercase text-xs sm:text-sm tracking-wider font-mono transition-all flex items-center gap-2 cursor-pointer group whitespace-nowrap shrink-0 ${
+                    onJoinOnlineMatch
+                      ? 'bg-emerald-950/70 hover:bg-emerald-900/70 text-emerald-300 border border-emerald-500/50'
+                      : 'bg-amber-500 hover:bg-amber-400 text-black'
+                  }`}
                 >
-                  <Play className="w-5 h-5 fill-black group-hover:scale-110 transition-transform" />
-                  <span>Quick Deploy</span>
+                  <Play className="w-4 h-4 fill-current group-hover:scale-110 transition-transform" />
+                  <span>Instant Solo Bots</span>
                 </button>
 
                 <button
@@ -795,21 +817,58 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
               </button>
             </div>
 
-            <div className="pt-2 flex justify-end">
-              <button
-                onClick={() =>
-                  onStartSoloMatch({
-                    mapId: selectedMap,
-                    gameMode: selectedMode,
-                    roomId: syncToSector8 ? 'sector-8' : `solo-${selectedMode}`,
-                    team: selectedMode === 'tdm' ? selectedTeam : undefined,
-                  })
-                }
-                className="px-8 py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-[0_0_25px_rgba(245,158,11,0.4)] transition-all"
-              >
-                <Zap className="w-4 h-4 fill-black" />
-                <span>DEPLOY SOLO RUN NOW</span>
-              </button>
+            {/* Optional Room Code + Deploy Actions */}
+            <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-4 space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold text-sky-400 uppercase mb-1">
+                  Optional Shared Room Code (Play with Friends)
+                </label>
+                <p className="text-[11px] text-slate-400 mb-2">
+                  Enter a room code (e.g. SQUAD-01) and share it with friends so you enter the exact same waiting room, or leave blank to auto-match. After 60 seconds, bots automatically fill open slots.
+                </p>
+                <input
+                  type="text"
+                  value={customRoomCode}
+                  onChange={(e) => setCustomRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, ''))}
+                  placeholder="Leave blank to auto-match (e.g. SQUAD-1)"
+                  maxLength={16}
+                  className="w-full sm:max-w-xs min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 focus:border-sky-400 text-xs font-mono text-white outline-none"
+                />
+              </div>
+
+              <div className="pt-1 flex flex-wrap justify-end gap-3">
+                <button
+                  onClick={() =>
+                    onStartSoloMatch({
+                      mapId: selectedMap,
+                      gameMode: selectedMode,
+                      roomId: syncToSector8 ? 'sector-8' : `solo-${selectedMode}`,
+                      team: selectedMode === 'tdm' ? selectedTeam : undefined,
+                    })
+                  }
+                  className="min-h-[46px] px-5 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-mono font-bold text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer transition-all"
+                >
+                  <Play className="w-4 h-4" />
+                  <span>Instant Solo Bots</span>
+                </button>
+
+                {onJoinOnlineMatch && (
+                  <button
+                    onClick={() =>
+                      onJoinOnlineMatch({
+                        mapId: selectedMap,
+                        gameMode: selectedMode,
+                        roomId: customRoomCode.trim() || (syncToSector8 ? 'SECTOR-8' : undefined),
+                        team: selectedMode === 'tdm' ? selectedTeam : undefined,
+                      })
+                    }
+                    className="min-h-[46px] px-7 py-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-sm uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-[0_0_25px_rgba(245,158,11,0.4)] transition-all"
+                  >
+                    <Users className="w-4 h-4" />
+                    <span>Join Online Match (60s Queue)</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         )}

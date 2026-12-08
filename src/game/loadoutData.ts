@@ -194,31 +194,35 @@ export interface MapVoteOption {
 export const MAP_OPTIONS: MapVoteOption[] = [
   {
     id: 'cyber-complex',
-    name: 'Cyber Complex',
-    theme: 'High-Tech Courtyard',
-    description: 'Central fortified hub surrounded by high-tech corridors and perimeter shipping yards.',
-    badgeColor: '#38bdf8',
+    name: 'Oyeku Meji',
+    theme: 'The Odu of night, doubled',
+    description:
+      "Ifá's divination tray laid out as a battlefield. Two columns of paired bars frame a shrine sanctum, with mud-walled compounds in the corners.",
+    badgeColor: '#d9b26a',
   },
   {
     id: 'bunker-9',
-    name: 'Bunker 9',
-    theme: 'Subterranean Vault',
-    description: 'Heavily reinforced concrete tunnels, tight blast doors, and high-intensity close combat.',
-    badgeColor: '#f59e0b',
+    name: 'Ibojì Ọba',
+    theme: "The King's Tomb",
+    description:
+      'A cross of pillared halls around a burial chamber, with four sealed vaults. Tight lanes, hard corners, drifting incense smoke.',
+    badgeColor: '#7aa2ff',
   },
   {
     id: 'neon-slums',
-    name: 'Neon Slums',
-    theme: 'Urban Alleys & Market',
-    description: 'Dense marketplace maze with abundant concealment, multiple flank routes, and narrow chokepoints.',
-    badgeColor: '#ec4899',
+    name: 'Ọjà Òkùnkùn',
+    theme: 'The Dark Market',
+    description:
+      'A night market of striped stalls and lantern light around a white-wrapped iroko tree. Adire cloth lines hide anyone who wants to disappear.',
+    badgeColor: '#f59e0b',
   },
   {
     id: 'desert-outpost',
-    name: 'Desert Outpost',
-    theme: 'Ruins & Long Sightlines',
-    description: 'Sunken temple ruins with sweeping perimeter sightlines ideal for precision marksmen.',
-    badgeColor: '#10b981',
+    name: 'Òyó-Ilé',
+    theme: 'Old Oyo, the ruined capital',
+    description:
+      'Broken city walls and a colonnaded palace court on red laterite. Long sightlines, little cover, and savanna grass between the ruins.',
+    badgeColor: '#e8b36a',
   },
 ];
 

@@ -1,11 +1,16 @@
+import 'dotenv/config';
 import express from 'express';
 import http from 'http';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import { createApiApp } from './server/api';
+import { attachMultiplayerWebSocketServer, roomManager } from './server/multiplayer';
 
-const app = createApiApp();
+const app = createApiApp({
+  listRooms: () => roomManager.listRooms(),
+});
 const server = http.createServer(app);
+attachMultiplayerWebSocketServer(server);
 const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
@@ -27,8 +32,9 @@ async function startServer() {
   }
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Omega Killzone Zero Solo MVP server listening on http://localhost:${PORT}`);
+    console.log(`Oyeku Killzone 0 (Irete Labs · OSE Engine) listening on http://localhost:${PORT}`);
   });
 }
 
 startServer();
+

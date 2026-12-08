@@ -1,6 +1,7 @@
 import { PlayerState, Wall, Bush, Pickup, SoundEcho, Bullet, HeroId, Turret, SafeZone, ActiveGrenade } from '../types/game';
 import { HERO_DEFINITIONS, MAP_CONFIG } from './constants';
 import { castRay, hasLineOfSight, filterWallsNear } from './raycast';
+import { detectTheme, drawThemedFloor, drawThemedWall, drawThemedBush, drawOperative, ThemeId } from './visuals';
 
 export interface FloatingText {
   id: string;
@@ -43,6 +44,7 @@ export class CanvasRenderer {
   private cameraX: number = 0;
   private cameraY: number = 0;
   private hasInitializedCamera: boolean = false;
+  private lastRenderTime: number = 0;
   private playerPrevPos: Map<string, { x: number; y: number; lastMove: number }> = new Map();
   private interpPlayers: Map<string, { x: number; y: number; angle: number }> = new Map();
 
@@ -177,10 +179,15 @@ export class CanvasRenderer {
     const width = this.canvas.width;
     const height = this.canvas.height;
     const now = performance.now();
+    const dt = this.lastRenderTime > 0 ? Math.min(0.05, Math.max(0.001, (now - this.lastRenderTime) / 1000)) : 0.016;
+    this.lastRenderTime = now;
+    const playerAlpha = 1 - Math.exp(-22 * dt);
+    const angleAlpha = 1 - Math.exp(-24 * dt);
+    const cameraAlpha = 1 - Math.exp(-11 * dt);
 
     ctx.clearRect(0, 0, width, height);
 
-    // Update smooth player interpolation to eliminate 25Hz stepping jitter
+    // Frame-rate-independent exponential smoothing eliminates stepping jitter across 60Hz-120Hz displays & 25Hz network snapshots
     for (const pId in players) {
       const p = players[pId];
       let interp = this.interpPlayers.get(pId);
@@ -194,12 +201,12 @@ export class CanvasRenderer {
           interp.y = p.y;
           interp.angle = p.angle;
         } else {
-          interp.x += (p.x - interp.x) * 0.35;
-          interp.y += (p.y - interp.y) * 0.35;
+          interp.x += (p.x - interp.x) * playerAlpha;
+          interp.y += (p.y - interp.y) * playerAlpha;
           let dAngle = p.angle - interp.angle;
           while (dAngle > Math.PI) dAngle -= Math.PI * 2;
           while (dAngle < -Math.PI) dAngle += Math.PI * 2;
-          interp.angle += dAngle * 0.4;
+          interp.angle += dAngle * angleAlpha;
         }
       }
     }
@@ -230,8 +237,8 @@ export class CanvasRenderer {
       const maxCamX = Math.max(0, MAP_CONFIG.width - width);
       const minCamY = 0;
       const maxCamY = Math.max(0, MAP_CONFIG.height - height);
-      this.cameraX += (Math.max(minCamX, Math.min(maxCamX, targetCamX)) - this.cameraX) * 0.25;
-      this.cameraY += (Math.max(minCamY, Math.min(maxCamY, targetCamY)) - this.cameraY) * 0.25;
+      this.cameraX += (Math.max(minCamX, Math.min(maxCamX, targetCamX)) - this.cameraX) * cameraAlpha;
+      this.cameraY += (Math.max(minCamY, Math.min(maxCamY, targetCamY)) - this.cameraY) * cameraAlpha;
     } else {
       if (targetPlayer) {
         // Smooth camera leading towards aim direction
@@ -253,8 +260,8 @@ export class CanvasRenderer {
           this.cameraY = clampedY;
           this.hasInitializedCamera = true;
         } else {
-          this.cameraX += (clampedX - this.cameraX) * 0.25;
-          this.cameraY += (clampedY - this.cameraY) * 0.25;
+          this.cameraX += (clampedX - this.cameraX) * cameraAlpha;
+          this.cameraY += (clampedY - this.cameraY) * cameraAlpha;
         }
       }
     }
@@ -267,11 +274,13 @@ export class CanvasRenderer {
       if (this.screenShake < 0.5) this.screenShake = 0;
     }
 
+    const theme: ThemeId = detectTheme(walls);
+
     ctx.save();
     ctx.translate(-this.cameraX, -this.cameraY);
 
-    // 1. Draw Arena Floor (Tactical Grid)
-    this.drawFloor(ctx, width, height);
+    // 1. Draw Arena Floor (Themed terrain)
+    this.drawFloor(ctx, width, height, theme);
 
     // 1.5. Draw Visceral Blood Splatter Decals
     this.drawSplatterDecals(ctx);
@@ -284,11 +293,11 @@ export class CanvasRenderer {
     // 3. Draw Pickups
     this.drawPickups(ctx, pickups, now);
 
-    // 4. Draw Bushes
-    this.drawBushes(ctx, bushes);
+    // 4. Draw Bushes (Concealment zones)
+    this.drawBushes(ctx, bushes, theme, now);
 
     // 5. Draw Walls & Pillars
-    this.drawWalls(ctx, walls);
+    this.drawWalls(ctx, walls, theme);
 
     // 6. Draw Deployable Machine Gun Turrets
     if (turrets && turrets.length > 0) {
@@ -312,7 +321,7 @@ export class CanvasRenderer {
     }
 
     // 10. Draw Particles & Sparks
-    this.updateAndDrawParticles(ctx, 0.016);
+    this.updateAndDrawParticles(ctx, dt);
 
     // 11. Draw Players (Check visibility vs local player)
     const offscreenEnemies: { p: PlayerState; angle: number; dist: number }[] = [];
@@ -419,51 +428,8 @@ export class CanvasRenderer {
     ctx.restore();
   }
 
-  private drawFloor(ctx: CanvasRenderingContext2D, screenW: number, screenH: number) {
-    const W = MAP_CONFIG.width;
-    const H = MAP_CONFIG.height;
-
-    // Tactical dark base - only fill the visible screen viewport
-    ctx.fillStyle = '#0f172a'; // slate-900
-    ctx.fillRect(this.cameraX - 10, this.cameraY - 10, screenW + 20, screenH + 20);
-
-    // Floor tile grid
-    ctx.strokeStyle = 'rgba(30, 41, 59, 0.45)'; // slate-800
-    ctx.lineWidth = 1.5;
-    const gridSize = 100;
-
-    const startX = Math.max(0, Math.floor(this.cameraX / gridSize) * gridSize);
-    const endX = Math.min(W, Math.ceil((this.cameraX + screenW) / gridSize) * gridSize);
-    const startY = Math.max(0, Math.floor(this.cameraY / gridSize) * gridSize);
-    const endY = Math.min(H, Math.ceil((this.cameraY + screenH) / gridSize) * gridSize);
-
-    ctx.beginPath();
-    for (let x = startX; x <= endX; x += gridSize) {
-      ctx.moveTo(x, startY);
-      ctx.lineTo(x, endY);
-    }
-    for (let y = startY; y <= endY; y += gridSize) {
-      ctx.moveTo(startX, y);
-      ctx.lineTo(endX, y);
-    }
-    ctx.stroke();
-
-    // Subtle tactical center zone markings (only rendered if near viewport)
-    const centerX = W / 2;
-    const centerY = H / 2;
-    const camCenterX = this.cameraX + screenW / 2;
-    const camCenterY = this.cameraY + screenH / 2;
-    if (Math.hypot(centerX - camCenterX, centerY - camCenterY) < 800) {
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.15)'; // cyan ring
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(centerX, centerY, 280, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(centerX, centerY, 120, 0, Math.PI * 2);
-      ctx.stroke();
-    }
+  private drawFloor(ctx: CanvasRenderingContext2D, screenW: number, screenH: number, theme: ThemeId) {
+    drawThemedFloor(ctx, theme, this.cameraX, this.cameraY, screenW, screenH);
   }
 
   private drawSafeZone(ctx: CanvasRenderingContext2D, safeZone: SafeZone, now: number) {
@@ -731,7 +697,7 @@ export class CanvasRenderer {
     }
   }
 
-  private drawBushes(ctx: CanvasRenderingContext2D, bushes: Bush[]) {
+  private drawBushes(ctx: CanvasRenderingContext2D, bushes: Bush[], theme: ThemeId, now: number) {
     const left = this.cameraX - 60;
     const right = this.cameraX + this.canvas.width + 60;
     const top = this.cameraY - 60;
@@ -741,31 +707,11 @@ export class CanvasRenderer {
       if (b.x + b.radius < left || b.x - b.radius > right || b.y + b.radius < top || b.y - b.radius > bottom) {
         continue;
       }
-      // Multi-layer foliage
-      ctx.fillStyle = 'rgba(20, 83, 45, 0.75)'; // deep forest green
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = 'rgba(22, 101, 52, 0.85)';
-      ctx.beginPath();
-      ctx.arc(b.x - 8, b.y - 8, b.radius * 0.75, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = 'rgba(34, 197, 94, 0.25)';
-      ctx.beginPath();
-      ctx.arc(b.x + 6, b.y + 6, b.radius * 0.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = 'rgba(74, 222, 128, 0.3)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
-      ctx.stroke();
+      drawThemedBush(ctx, theme, b, now);
     }
   }
 
-  private drawWalls(ctx: CanvasRenderingContext2D, walls: Wall[]) {
+  private drawWalls(ctx: CanvasRenderingContext2D, walls: Wall[], theme: ThemeId) {
     const left = this.cameraX - 60;
     const right = this.cameraX + this.canvas.width + 60;
     const top = this.cameraY - 60;
@@ -775,53 +721,7 @@ export class CanvasRenderer {
       if (w.x + w.width < left || w.x > right || w.y + w.height < top || w.y > bottom) {
         continue;
       }
-      if (w.type === 'crate') {
-        // Cargo crate styling
-        ctx.fillStyle = '#334155';
-        ctx.fillRect(w.x, w.y, w.width, w.height);
-
-        ctx.strokeStyle = '#475569';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(w.x, w.y, w.width, w.height);
-
-        // Cross pattern on crate
-        ctx.strokeStyle = '#1e293b';
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(w.x, w.y);
-        ctx.lineTo(w.x + w.width, w.y + w.height);
-        ctx.moveTo(w.x + w.width, w.y);
-        ctx.lineTo(w.x, w.y + w.height);
-        ctx.stroke();
-      } else if (w.type === 'pillar') {
-        // Reinforced pillar
-        ctx.fillStyle = '#1e293b';
-        ctx.beginPath();
-        ctx.roundRect(w.x, w.y, w.width, w.height, 8);
-        ctx.fill();
-
-        ctx.strokeStyle = '#64748b';
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-
-        ctx.fillStyle = '#0f172a';
-        ctx.beginPath();
-        ctx.arc(w.x + w.width / 2, w.y + w.height / 2, w.width * 0.25, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        // Heavy industrial wall
-        ctx.fillStyle = '#1e293b';
-        ctx.fillRect(w.x, w.y, w.width, w.height);
-
-        // Highlight upper edge
-        ctx.fillStyle = '#475569';
-        ctx.fillRect(w.x, w.y, w.width, 4);
-
-        // Border
-        ctx.strokeStyle = '#334155';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(w.x, w.y, w.width, w.height);
-      }
+      drawThemedWall(ctx, theme, w);
     }
   }
 
@@ -1100,208 +1000,15 @@ export class CanvasRenderer {
     ctx.save();
     ctx.rotate(angle);
 
-    // Left & Right Legs
-    ctx.fillStyle = '#1e293b'; // Tactical combat pants
-    // Left leg
-    ctx.beginPath();
-    ctx.roundRect(-rad * 0.5 + stride, -rad * 0.65, 14, 8, 3);
-    ctx.fill();
-    // Left combat boot
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(-rad * 0.5 + stride + 9, -rad * 0.65, 5, 8);
-
-    // Right leg
-    ctx.fillStyle = '#1e293b';
-    ctx.beginPath();
-    ctx.roundRect(-rad * 0.5 - stride, rad * 0.65 - 8, 14, 8, 3);
-    ctx.fill();
-    // Right combat boot
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(-rad * 0.5 - stride + 9, rad * 0.65 - 8, 5, 8);
-
-    // 4. Detailed Character Torso & Arms (Customized to 3 Hero Archetypes)
-    const isTitan = p.heroId === 'titan' || p.heroId === 'bastion';
-    const isValkyrie = p.heroId === 'valkyrie' || p.heroId === 'mirage';
+    // 4. Custom Operative Sprite (Legs, Torso, Gear, Weapon, Headgear & Muzzle Flash)
     const recoil = p.isShooting ? -3.5 : 0;
-
-    if (isTitan) {
-      // --- CHARACTER 1: TITAN (CYBORG COMMANDO - Image 1) ---
-      // Heavy Olive Camo Plate Carrier
-      ctx.fillStyle = '#3f4f34';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rad * 1.1, rad * 0.95, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Ammo Chest Pouches & Webbing
-      ctx.fillStyle = '#222d1d';
-      ctx.fillRect(-rad * 0.5, -rad * 0.5, rad * 0.8, 6);
-      ctx.fillRect(-rad * 0.5, rad * 0.15, rad * 0.8, 6);
-
-      // Left Arm (Organic Muscular Arm with dark skin tone)
-      ctx.fillStyle = '#3d2417';
-      ctx.beginPath();
-      ctx.ellipse(rad * 0.2, -rad * 0.75, 10, 6, 0.2, 0, Math.PI * 2);
-      ctx.fill();
-
-      // RIGHT ARM: SIGNATURE BIONIC CYBERNETIC MECHANICAL ARM (from Image 1!)
-      ctx.fillStyle = '#64748b'; // Chrome/Steel base
-      ctx.beginPath();
-      ctx.ellipse(rad * 0.2, rad * 0.75, 12, 7, -0.2, 0, Math.PI * 2);
-      ctx.fill();
-      // Glowing Cyan LED Conduit Lines
-      ctx.strokeStyle = '#22d3ee';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(rad * 0.05, rad * 0.75);
-      ctx.lineTo(rad * 0.45, rad * 0.75);
-      ctx.stroke();
-
-      // Chrome Robotic Hand gripping chaingun
-      ctx.fillStyle = '#cbd5e1';
-      ctx.beginPath();
-      ctx.arc(rad * 0.5, rad * 0.65, 4.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Heavy Rotary Autocannon Weapon (Image 1)
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(rad * 0.2 + recoil, -6, rad * 1.4, 12);
-      // Twin Heavy Barrels
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(rad * 0.9 + recoil, -5, rad * 0.8, 3.5);
-      ctx.fillRect(rad * 0.9 + recoil, 1.5, rad * 0.8, 3.5);
-      // Ammo Drum
-      ctx.fillStyle = '#78350f';
-      ctx.beginPath();
-      ctx.arc(rad * 0.4 + recoil, -9, 6, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Head: Muscular Bald Head with Facial Combat Scar (Image 1)
-      ctx.fillStyle = '#3d2417';
-      ctx.beginPath();
-      ctx.arc(rad * 0.05, 0, 7.5, 0, Math.PI * 2);
-      ctx.fill();
-      // Facial combat scar
-      ctx.strokeStyle = '#991b1b';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(rad * 0.1, -3);
-      ctx.lineTo(rad * 0.25, 2);
-      ctx.stroke();
-
-    } else if (isValkyrie) {
-      // --- CHARACTER 3: VALKYRIE (RECON COMMANDO - Image 3) ---
-      // Hardened Segmented Angular Plate Armor
-      ctx.fillStyle = '#1e293b';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rad * 0.95, rad * 0.85, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Emerald Armor Accents & Pauldrons
-      ctx.fillStyle = '#047857';
-      ctx.beginPath();
-      ctx.arc(-rad * 0.1, -rad * 0.7, 6.5, 0, Math.PI * 2);
-      ctx.arc(-rad * 0.1, rad * 0.7, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Arms: Armored gauntlets
-      ctx.fillStyle = '#d4a373';
-      ctx.beginPath();
-      ctx.ellipse(rad * 0.2, -rad * 0.65, 8, 5, 0.3, 0, Math.PI * 2);
-      ctx.ellipse(rad * 0.2, rad * 0.65, 8, 5, -0.3, 0, Math.PI * 2);
-      ctx.fill();
-
-      // High-Velocity V-88 Rail-Carbine Weapon (Image 3)
-      ctx.fillStyle = '#090d16';
-      ctx.fillRect(rad * 0.1 + recoil, -3.5, rad * 1.6, 7);
-      // Green Holographic Reflex Sight
-      ctx.fillStyle = '#10b981';
-      ctx.fillRect(rad * 0.5 + recoil, -5.5, 6, 2.5);
-
-      // Head: Female Operative with Dark Ponytail & Scar (Image 3)
-      ctx.fillStyle = '#e2b49a'; // Skin tone
-      ctx.beginPath();
-      ctx.arc(rad * 0.05, 0, 6.5, 0, Math.PI * 2);
-      ctx.fill();
-      // Tied-back dark ponytail
-      ctx.fillStyle = '#261711';
-      ctx.beginPath();
-      ctx.arc(-rad * 0.45, 0, 5, 0, Math.PI * 2);
-      ctx.fill();
-      // Facial scar
-      ctx.strokeStyle = '#dc2626';
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(rad * 0.1, -2);
-      ctx.lineTo(rad * 0.2, 1);
-      ctx.stroke();
-
-      // SIGNATURE SILVER DOG TAGS GLINTING BETWEEN COLLARBONES (from Image 3!)
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.arc(rad * 0.3, 0, 2, 0, Math.PI * 2);
-      ctx.fill();
-
-    } else {
-      // --- CHARACTER 2: STALKER (ASSAULT TROOPER - Image 2) ---
-      // Tactical Olive Assault Plate Carrier
-      ctx.fillStyle = '#47553b';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, rad, rad * 0.9, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Dual Mag Pouches & Sheath
-      ctx.fillStyle = '#2e3a24';
-      ctx.fillRect(-rad * 0.3, -rad * 0.45, rad * 0.6, 5);
-      ctx.fillRect(-rad * 0.3, rad * 0.15, rad * 0.6, 5);
-
-      // Arms: Muscular tactical rolled sleeves
-      ctx.fillStyle = '#d4a373';
-      ctx.beginPath();
-      ctx.ellipse(rad * 0.2, -rad * 0.7, 9, 5.5, 0.25, 0, Math.PI * 2);
-      ctx.ellipse(rad * 0.2, rad * 0.7, 9, 5.5, -0.25, 0, Math.PI * 2);
-      ctx.fill();
-
-      // AR-7 Cobra Assault Rifle Weapon (Image 2)
-      ctx.fillStyle = '#111827';
-      ctx.fillRect(rad * 0.2 + recoil, -4, rad * 1.3, 8);
-      // Foregrip & Suppressor
-      ctx.fillStyle = '#374151';
-      ctx.fillRect(rad * 0.6 + recoil, -5.5, 4, 3);
-      ctx.fillRect(rad * 1.2 + recoil, -2.5, 7, 5);
-
-      // Head: Cropped Military Buzzcut with Cheek Battle Scar (Image 2)
-      ctx.fillStyle = '#d4a373';
-      ctx.beginPath();
-      ctx.arc(rad * 0.05, 0, 7, 0, Math.PI * 2);
-      ctx.fill();
-      // Short cropped hair
-      ctx.fillStyle = '#382618';
-      ctx.beginPath();
-      ctx.arc(rad * 0.02, 0, 6, Math.PI * 0.4, Math.PI * 1.6);
-      ctx.fill();
-      // Cheek combat scar
-      ctx.strokeStyle = '#dc2626';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(rad * 0.08, -3);
-      ctx.lineTo(rad * 0.22, 1);
-      ctx.stroke();
-    }
-
-    // Muzzle flash when actively shooting
-    if (p.isShooting) {
-      const flashX = rad * 1.6 + recoil;
-      // Outer bright flash halo
-      ctx.fillStyle = 'rgba(245, 158, 11, 0.4)';
-      ctx.beginPath();
-      ctx.arc(flashX, 0, 11, 0, Math.PI * 2);
-      ctx.fill();
-      // Core flash
-      ctx.fillStyle = '#fef08a';
-      ctx.beginPath();
-      ctx.arc(flashX, 0, 6, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    drawOperative(ctx, p.heroId, {
+      rad,
+      stride,
+      recoil,
+      now,
+      isShooting: p.isShooting,
+    });
 
     // Local player tactical ring
     if (isLocal) {

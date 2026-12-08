@@ -49,15 +49,15 @@ export const HeroSelectModal: React.FC<HeroSelectModalProps> = ({ currentHeroId,
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#050506]/90 backdrop-blur-md flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#050506]/90 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 touch-pan-y overscroll-contain"
       style={{
         backgroundImage: 'radial-gradient(#1a1a2e 1px, transparent 1px)',
         backgroundSize: '32px 32px',
       }}
     >
-      <div className="bg-slate-900/90 border border-slate-700 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl animate-scale-in font-sans backdrop-blur-xl">
+      <div className="bg-slate-900/90 border border-slate-700 rounded-2xl w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden shadow-2xl animate-scale-in font-sans backdrop-blur-xl">
         {/* Modal Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-[#050506]/70">
+        <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-slate-800 bg-[#050506]/70 shrink-0">
           <div>
             <div className="text-[10px] uppercase tracking-widest text-amber-500 font-bold mb-0.5">
               Tactical Operative Registry
@@ -68,14 +68,17 @@ export const HeroSelectModal: React.FC<HeroSelectModalProps> = ({ currentHeroId,
           </div>
           <button
             onClick={onClose}
-            className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer"
+            className="min-w-[44px] min-h-[44px] p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors cursor-pointer flex items-center justify-center"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Modal Content */}
-        <div className="flex-1 overflow-y-auto p-6 grid grid-cols-1 md:grid-cols-12 gap-6">
+        <div
+          className="flex-1 min-h-0 overflow-y-auto touch-pan-y overscroll-contain p-4 sm:p-6 grid grid-cols-1 md:grid-cols-12 gap-6"
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
           {/* Hero Selection Grid (Left Side) */}
           <div className="md:col-span-7 grid grid-cols-2 gap-3">
             {heroes.map((h) => {

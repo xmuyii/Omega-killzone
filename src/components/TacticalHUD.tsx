@@ -105,6 +105,9 @@ interface TacticalHUDProps {
   onReturnToMenu?: () => void;
   onOpenCalibration?: () => void;
   onOpenHowToPlay?: () => void;
+  isSatOpen?: boolean;
+  onSatOpenChange?: (open: boolean) => void;
+  isMultiplayer?: boolean;
 }
 
 export const TacticalHUD: React.FC<TacticalHUDProps> = ({
@@ -153,12 +156,24 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
   onReturnToMenu,
   onOpenCalibration,
   onOpenHowToPlay,
+  isSatOpen: controlledSatOpen,
+  onSatOpenChange,
+  isMultiplayer = false,
 }) => {
   const [copied, setCopied] = React.useState(false);
   const [showSectorDetails, setShowSectorDetails] = useState<boolean>(false);
   const [mmoLiveState, setMmoLiveState] = useState<MmoSectorLiveState | null>(null);
   const [isLoadingMmo, setIsLoadingMmo] = useState<boolean>(false);
-  const [isSatOpen, setIsSatOpen] = useState<boolean>(false);
+  const [internalSatOpen, setInternalSatOpen] = useState<boolean>(false);
+  const isSatOpen = controlledSatOpen !== undefined ? controlledSatOpen : internalSatOpen;
+  const setIsSatOpen = React.useCallback(
+    (val: boolean | ((prev: boolean) => boolean)) => {
+      const next = typeof val === 'function' ? val(isSatOpen) : val;
+      if (onSatOpenChange) onSatOpenChange(next);
+      else setInternalSatOpen(next);
+    },
+    [isSatOpen, onSatOpenChange]
+  );
   const [streamlinedHud, setStreamlinedHud] = useState<boolean>(() => {
     try {
       return localStorage.getItem('be_streamlined_hud') === 'true';
@@ -192,7 +207,7 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [setIsSatOpen]);
 
   const activeBountyPlayer = React.useMemo(() => {
     return (Object.values(allPlayers) as PlayerState[]).find(
@@ -461,7 +476,7 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             </div>
           )}
 
-          {/* Solo Arena vs Training Indicator (Desktop only) */}
+          {/* Arena Mode Indicator (Desktop only) */}
           {gameMode === 'training' ? (
             <div
               className="hidden xl:flex px-2.5 py-1.5 rounded border border-emerald-500/60 bg-emerald-950/70 text-emerald-300 text-[10px] font-mono font-bold items-center gap-1.5 backdrop-blur-md shadow-lg"
@@ -469,6 +484,14 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             >
               <Bot className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
               <span>TRAINING DRILL</span>
+            </div>
+          ) : isMultiplayer ? (
+            <div
+              className="hidden xl:flex px-2.5 py-1.5 rounded border border-sky-500/60 bg-sky-950/70 text-sky-300 text-[10px] font-mono font-bold items-center gap-1.5 backdrop-blur-md shadow-lg"
+              title={`Shared Online Room ${roomId} · ${humanCount} human(s)`}
+            >
+              <Globe className="w-3.5 h-3.5 text-sky-400" />
+              <span>ONLINE ROOM • {humanCount} HUMANS</span>
             </div>
           ) : (
             <div
@@ -956,7 +979,7 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
           </div>
         )}
         <div className="bg-black/60 border-l-2 border-slate-700 px-3 py-1 text-[11px] font-mono italic text-slate-400 backdrop-blur-sm">
-          Solo Run • {activePlayersList.filter((p) => p.isAlive).length} combatants active
+          {isMultiplayer ? `Room ${roomId}` : 'Solo Run'} • {activePlayersList.filter((p) => p.isAlive).length} combatants active
         </div>
       </aside>
 

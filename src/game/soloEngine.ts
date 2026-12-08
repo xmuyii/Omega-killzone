@@ -25,6 +25,7 @@ import { generateMap } from './mapData';
 import { CUSTOM_WEAPONS, SPECIAL_EFFECTS, TURRET_CONFIG } from './loadoutData';
 import { resolveWallCollision, hasLineOfSight, angleDiff } from './raycast';
 import { resolveSectorMmoInfo } from './sectorData';
+import { selectTacticalSpawn } from './spawnUtils';
 
 export interface SoloMatchSummary {
   winner: string;
@@ -189,14 +190,20 @@ export class SoloGameEngine {
       this.safeZone = undefined;
     }
 
-    // Spawn human operative
-    const spawn = this.getRandomSpawn();
+    // Spawn human operative using distant / team-opposite spawn rules
+    const assignedTeam: TeamId | undefined =
+      this.gameMode === 'tdm' ? config.team || 'alpha' : undefined;
+    const spawn = selectTacticalSpawn({
+      spawnPoints: this.spawnPoints,
+      walls: this.walls,
+      existingPlayers: [],
+      gameMode: this.gameMode,
+      team: assignedTeam,
+    });
     const hero = HERO_DEFINITIONS[config.heroId] || HERO_DEFINITIONS.assault;
     const customWeapon =
       config.weaponId && CUSTOM_WEAPONS[config.weaponId] ? CUSTOM_WEAPONS[config.weaponId] : null;
     const maxAmmo = customWeapon ? customWeapon.maxAmmo : hero.maxAmmo;
-    const assignedTeam: TeamId | undefined =
-      this.gameMode === 'tdm' ? config.team || 'alpha' : undefined;
 
     this.players[this.localPlayerId] = {
       id: this.localPlayerId,
@@ -205,7 +212,7 @@ export class SoloGameEngine {
       team: assignedTeam,
       x: spawn.x,
       y: spawn.y,
-      angle: 0,
+      angle: spawn.angle,
       vx: 0,
       vy: 0,
       hp: hero.maxHp,
@@ -239,9 +246,8 @@ export class SoloGameEngine {
       maxPrimaryAmmo: maxAmmo,
     };
 
-    // Spawn 5 AI bots (balanced across Alpha/Bravo in TDM)
+    // Spawn 5 AI bots balanced across teams and separated from player & each other
     this.spawnBots(5, assignedTeam);
-    this.positionInitialEncounterBots();
   }
 
   private spawnBots(count: number, playerTeam?: TeamId) {
@@ -252,7 +258,6 @@ export class SoloGameEngine {
       const botId = `bot-${i + 1}-${Math.random().toString(36).slice(2, 6)}`;
       const hId = HERO_POOL[i % HERO_POOL.length];
       const hero = HERO_DEFINITIONS[hId];
-      const spawn = this.getRandomSpawn();
 
       const candidateName =
         shuffled.find((n) => !used.has(n.toLowerCase())) || `Operative_${100 + i}`;
@@ -262,13 +267,20 @@ export class SoloGameEngine {
       if (this.gameMode === 'tdm') {
         const alphaCount = Object.values(this.players).filter((p) => p.team === 'alpha').length;
         const bravoCount = Object.values(this.players).filter((p) => p.team === 'bravo').length;
-        // Keep Alpha/Bravo 3v3 with player on their chosen team
         if (alphaCount < 3 && (alphaCount <= bravoCount || playerTeam === 'bravo')) {
           botTeam = alphaCount <= bravoCount ? 'alpha' : 'bravo';
         } else {
           botTeam = alphaCount <= bravoCount ? 'alpha' : 'bravo';
         }
       }
+
+      const spawn = selectTacticalSpawn({
+        spawnPoints: this.spawnPoints,
+        walls: this.walls,
+        existingPlayers: Object.values(this.players),
+        gameMode: this.gameMode,
+        team: botTeam,
+      });
 
       this.botIds.add(botId);
       this.players[botId] = {
@@ -278,7 +290,7 @@ export class SoloGameEngine {
         team: botTeam,
         x: spawn.x,
         y: spawn.y,
-        angle: Math.random() * Math.PI * 2,
+        angle: spawn.angle,
         vx: 0,
         vy: 0,
         hp: hero.maxHp,
@@ -307,45 +319,18 @@ export class SoloGameEngine {
     }
   }
 
-  private positionInitialEncounterBots() {
-    const local = this.players[this.localPlayerId];
-    if (!local) return;
-    const enemies = Array.from(this.botIds)
-      .map((id) => this.players[id])
-      .filter((b) => b && (this.gameMode !== 'tdm' || b.team !== local.team));
-
-    const offsets = [
-      { dx: 380, dy: -80 },
-      { dx: -360, dy: 140 },
-    ];
-
-    for (let i = 0; i < Math.min(enemies.length, offsets.length); i++) {
-      const bot = enemies[i];
-      const resolved = resolveWallCollision(
-        local.x + offsets[i].dx,
-        local.y + offsets[i].dy,
-        MAP_CONFIG.playerRadius,
-        this.walls
-      );
-      bot.x = resolved.x;
-      bot.y = resolved.y;
-      bot.angle = Math.atan2(local.y - bot.y, local.x - bot.x);
-    }
+  private getSafeRespawn(player: PlayerState): { x: number; y: number; angle: number } {
+    return selectTacticalSpawn({
+      spawnPoints: this.spawnPoints,
+      walls: this.walls,
+      existingPlayers: Object.values(this.players).filter((p) => p.id !== player.id),
+      gameMode: this.gameMode,
+      team: player.team,
+    });
   }
 
-  private getRandomSpawn(): { x: number; y: number } {
-    const pt = this.spawnPoints[Math.floor(Math.random() * this.spawnPoints.length)] || {
-      x: MAP_CONFIG.width / 2,
-      y: MAP_CONFIG.height / 2,
-    };
-    const resolved = resolveWallCollision(
-      pt.x + (Math.random() - 0.5) * 60,
-      pt.y + (Math.random() - 0.5) * 60,
-      MAP_CONFIG.playerRadius,
-      this.walls
-    );
-    return resolved;
-  }
+  private desiredLocalVx: number = 0;
+  private desiredLocalVy: number = 0;
 
   public setLocalInput(moveX: number, moveY: number, angle: number, isSprint: boolean = false) {
     if (this.isMatchEnded) return;
@@ -360,9 +345,19 @@ export class SoloGameEngine {
 
     const mag = Math.hypot(moveX, moveY);
     if (mag > 0.05) {
-      p.vx = (moveX / mag) * speed;
-      p.vy = (moveY / mag) * speed;
+      const clampedMag = Math.min(1, mag);
+      this.desiredLocalVx = (moveX / mag) * speed * clampedMag;
+      this.desiredLocalVy = (moveY / mag) * speed * clampedMag;
     } else {
+      this.desiredLocalVx = 0;
+      this.desiredLocalVy = 0;
+    }
+    // Smooth acceleration & crisp deceleration
+    const isStopping = this.desiredLocalVx === 0 && this.desiredLocalVy === 0;
+    const blend = isStopping ? 0.36 : 0.28;
+    p.vx += (this.desiredLocalVx - p.vx) * blend;
+    p.vy += (this.desiredLocalVy - p.vy) * blend;
+    if (Math.hypot(p.vx, p.vy) < 4 && isStopping) {
       p.vx = 0;
       p.vy = 0;
     }
@@ -614,12 +609,13 @@ export class SoloGameEngine {
           continue;
         }
         if (p.respawnAt > 0 && now >= p.respawnAt) {
-          const spawn = this.getRandomSpawn();
+          const spawn = this.getSafeRespawn(p);
           const hero = HERO_DEFINITIONS[p.heroId];
           const customWeapon =
             p.weaponId && CUSTOM_WEAPONS[p.weaponId] ? CUSTOM_WEAPONS[p.weaponId] : null;
           p.x = spawn.x;
           p.y = spawn.y;
+          p.angle = spawn.angle;
           p.hp = hero.maxHp;
           p.armor = hero.maxArmor;
           p.ammo = customWeapon ? customWeapon.maxAmmo : hero.maxAmmo;
@@ -726,18 +722,22 @@ export class SoloGameEngine {
 
       let nearestTarget: PlayerState | null = null;
       let nearestDist = 99999;
+      const detectRange = Math.min(820, Math.max(580, hero.fireRange * 1.45));
 
       for (const other of aliveList) {
         if (other.id === bot.id) continue;
         if (this.gameMode === 'tdm' && bot.team && other.team === bot.team) continue;
         const dist = Math.hypot(other.x - bot.x, other.y - bot.y);
-        if (dist < nearestDist) {
+        if (dist > detectRange) continue;
+        // Require either line-of-sight or close acoustic range so bots explore instead of wall-tracking
+        const canSense = dist < 340 || hasLineOfSight(bot.x, bot.y, other.x, other.y, this.walls);
+        if (canSense && dist < nearestDist) {
           nearestDist = dist;
           nearestTarget = other;
         }
       }
 
-      if (nearestTarget && nearestDist < 1250) {
+      if (nearestTarget) {
         const aimAngle = Math.atan2(nearestTarget.y - bot.y, nearestTarget.x - bot.x);
         bot.angle = aimAngle;
         const idealRange = hero.fireRange * 0.78;
@@ -756,13 +756,14 @@ export class SoloGameEngine {
         if (now > bot.abilityReadyAt && Math.random() < 0.09) {
           this.useAbility(bot.id);
         }
-      } else if (Math.random() < 0.12 || (bot.vx === 0 && bot.vy === 0)) {
-        const targetX = MAP_CONFIG.width / 2 + (Math.random() - 0.5) * 900;
-        const targetY = MAP_CONFIG.height / 2 + (Math.random() - 0.5) * 900;
+      } else if (Math.random() < 0.1 || (bot.vx === 0 && bot.vy === 0)) {
+        // Patrol naturally around arena lanes to search for opponents
+        const targetX = MAP_CONFIG.width / 2 + (Math.random() - 0.5) * 1400;
+        const targetY = MAP_CONFIG.height / 2 + (Math.random() - 0.5) * 1400;
         const roamAngle = Math.atan2(targetY - bot.y, targetX - bot.x);
         bot.angle = roamAngle;
-        bot.vx = Math.cos(roamAngle) * (hero.speed * 0.7);
-        bot.vy = Math.sin(roamAngle) * (hero.speed * 0.7);
+        bot.vx = Math.cos(roamAngle) * (hero.speed * 0.75);
+        bot.vy = Math.sin(roamAngle) * (hero.speed * 0.75);
       }
     }
   }

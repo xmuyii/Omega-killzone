@@ -28,5 +28,37 @@
     "equippedHero": "assault",
     "teleportCharges": 5,
     "updatedAt": 1789065702830
+  },
+  "verifyop_958": {
+    "callsign": "VERIFYOP_958",
+    "tokens": 500,
+    "kills": 0,
+    "deaths": 0,
+    "wins": 0,
+    "matches": 0,
+    "highScore": 0,
+    "unlockedItems": [
+      "frag_grenade"
+    ],
+    "equippedHero": "assault",
+    "teleportCharges": 5,
+    "passcodeHash": "v2|scrypt:b0fefc86031c484bd8b1683fc6990feb:9de7de40603fa710027d32b4f857f73dc64c7d05b10ebde06b484d5dd36350bda9a6ef5dd2b2e8d419665cea384290d23bf626ca4b9acda76c1f5c36d459d799|scrypt:57fc4681375c7830c10c49651d89a536:4ddcfc9a8153877128b4753a5450b8d91981fc1b779e7383890d6238b0a392cf43236c9c8a5bff4c39ab575e1af930daab22231f6704c37ef4d06fa728bce671",
+    "updatedAt": 1796724038732
+  },
+  "testop_781": {
+    "callsign": "TESTOP_781",
+    "tokens": 500,
+    "kills": 0,
+    "deaths": 0,
+    "wins": 0,
+    "matches": 0,
+    "highScore": 0,
+    "unlockedItems": [
+      "frag_grenade"
+    ],
+    "equippedHero": "assault",
+    "teleportCharges": 5,
+    "passcodeHash": "v2|scrypt:0019ba9f3f244452d9f3b37633c17ef6:ae4508df4ee13a06bade8f5f289e22438b68b30cfd146ff0cfef8c538d81ecbc952286120654f610826ade2ada5faee26c610468e30bcc545e22c1128ca6b601|scrypt:b78ee29613534f897f2e851b8a6e5e61:3240bb9a4f796a33d7d31eb39eabac488c5b9f8cb70fb067ab4c78d06330d20cdd05328cfb7a5dcbc9166b8c3a5280653f545340096976cd5edbd28d69a5c51a",
+    "updatedAt": 1796725980626
   }
 }
