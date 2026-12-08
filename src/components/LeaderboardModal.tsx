@@ -52,7 +52,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
     { id: 'daily', label: 'DAILY', icon: <Clock className="w-3.5 h-3.5" />, desc: '24-hour tactical combat cycle' },
     { id: 'thisWeek', label: 'THIS WEEK', icon: <Flame className="w-3.5 h-3.5" />, desc: 'Current active tournament round' },
     { id: 'lastWeek', label: 'LAST WEEK', icon: <Award className="w-3.5 h-3.5" />, desc: 'Official certified tournament winners' },
-    { id: 'allTime', label: 'ALL-TIME', icon: <Trophy className="w-3.5 h-3.5" />, desc: 'Historical Killzone Legends' },
+    { id: 'allTime', label: 'ALL-TIME', icon: <Trophy className="w-3.5 h-3.5" />, desc: 'Historical Oyeku Killzone 0 Legends' },
   ];
 
   const effectiveData = leaderboardData || data || INITIAL_LEADERBOARD_DATA;

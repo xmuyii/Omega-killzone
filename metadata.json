@@ -1,6 +1,6 @@
 {
-  "name": "Omega Killzone Zero",
-  "description": "Top-down tactical solo shooter with AI combat arenas, auto-fire cones, sound echo detection, and persistent async global leaderboards.",
+  "name": "Oyeku Killzone 0",
+  "description": "Oyeku Killzone 0 — Tactical top-down solo shooter developed by Irete Labs, powered by the OSE Engine.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

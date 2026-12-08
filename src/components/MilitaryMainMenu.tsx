@@ -31,6 +31,7 @@ import { CharacterAvatar } from './CharacterAvatar';
 import { INITIAL_LEADERBOARD_DATA } from '../game/leaderboardData';
 import { ControlsConfig } from '../game/controlsConfig';
 import { ControlCalibrationPanel } from './ControlCalibrationPanel';
+import keyArtHero from '../assets/images/oyeku_killzone_keyart_1796380337033.jpg';
 
 export type MenuView = 'home' | 'missions' | 'characters' | 'leaderboards' | 'settings';
 
@@ -177,24 +178,20 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
       {/* Top Military Command Navigation Bar */}
       <header className="relative z-20 px-3 sm:px-8 py-3 sm:py-4 border-b border-slate-800/80 bg-slate-950/75 backdrop-blur-md flex flex-col xl:flex-row xl:items-center justify-between gap-3">
         <div className="flex items-center justify-between gap-3">
-          {/* Left: Branding & Status */}
+          {/* Left: Branding */}
           <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <div className="w-9 h-9 rounded bg-amber-500/10 border border-amber-500/50 flex items-center justify-center text-amber-400 shadow-[0_0_15px_rgba(245,158,11,0.2)] shrink-0">
-              <Crosshair className="w-5 h-5 animate-pulse" />
-            </div>
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-sm sm:text-lg font-black tracking-wider uppercase text-white font-mono truncate">
-                  KILLZONE ZERO
-                </span>
-                <span className="px-1.5 py-0.2 text-[9px] font-bold bg-amber-500 text-black rounded font-mono shrink-0">
-                  DEFCON 1
-                </span>
-              </div>
-              <div className="text-[10px] text-slate-500 font-mono tracking-wider uppercase truncate">
-                SOLO ARENA • ASYNC LEADERBOARD
-              </div>
-            </div>
+            <img
+              src="/assets/aistudio/irete_labs_diagonal_cutout_1823dad1.png"
+              alt="Irete Labs studio emblem"
+              referrerPolicy="no-referrer"
+              className="w-9 h-9 rounded object-contain bg-slate-900 border border-amber-500/40 p-0.5 shrink-0"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = 'none';
+              }}
+            />
+            <span className="text-sm sm:text-lg font-black tracking-wider uppercase text-white font-mono whitespace-nowrap truncate">
+              OYEKU KILLZONE 0
+            </span>
           </div>
 
           {/* Right Quick Actions (Mobile & Tablet keep right cluster accessible at top) */}
@@ -373,24 +370,61 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
       <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto p-4 sm:p-8 flex flex-col justify-center">
         {/* VIEW 1: COMMAND CENTER (HOME SCREEN) */}
         {activeView === 'home' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-            {/* Left Column: Mission Launch & Military Vibe */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            {/* Left Column: Cinematic Key Art Hero & Mission Launch */}
             <div className="lg:col-span-7 flex flex-col gap-6">
-              <div>
-                <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded bg-amber-500/10 border border-amber-500/30 text-amber-400 text-xs font-bold uppercase mb-3">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  SOLO MVP // ASYNC GLOBAL LEADERBOARD SYNC
+              <div className="relative rounded-2xl overflow-hidden border border-slate-800 bg-slate-950 shadow-2xl">
+                {/* Cinematic Top-Down Tactical Key Art */}
+                <div className="relative aspect-[16/9] w-full overflow-hidden bg-gradient-to-br from-slate-900 via-[#080d19] to-black">
+                  <img
+                    src={keyArtHero}
+                    alt="Oyeku Killzone 0 tactical top-down arena combat key art"
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover object-center"
+                    onError={(e) => {
+                      (e.currentTarget as HTMLImageElement).style.display = 'none';
+                    }}
+                  />
+                  {/* Measured Contrast Scrim */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#050811] via-[#050811]/55 to-black/35" />
+                  <div className="absolute inset-0 bg-gradient-to-r from-[#050811]/85 via-transparent to-transparent" />
+
+                  {/* Studio Credit Lockup Top-Left */}
+                  <div className="absolute top-3 left-3 sm:top-5 sm:left-5 flex items-center gap-2.5 bg-black/65 backdrop-blur-md px-3 py-1.5 rounded-lg border border-white/10">
+                    <img
+                      src="/assets/aistudio/irete_labs_diagonal_cutout_1823dad1.png"
+                      alt="Irete Labs"
+                      referrerPolicy="no-referrer"
+                      className="w-7 h-7 object-contain shrink-0"
+                      onError={(e) => {
+                        (e.currentTarget as HTMLImageElement).style.display = 'none';
+                      }}
+                    />
+                    <div className="text-[11px] font-mono text-slate-200 leading-tight">
+                      <span className="font-bold text-white">Irete Labs</span>
+                      <span className="text-slate-400 mx-1.5">·</span>
+                      <span className="text-amber-400 font-semibold">OSE Engine</span>
+                    </div>
+                  </div>
+
+                  {/* Hero Title Overlay Bottom-Left */}
+                  <div className="absolute inset-x-0 bottom-0 p-4 sm:p-6">
+                    <div className="text-xs font-mono text-amber-400 font-semibold mb-1.5">
+                      Tactical Top-Down Shooter · Solo Arena &amp; Global Rankings
+                    </div>
+                    <h1 className="text-3xl sm:text-5xl font-black italic tracking-tight uppercase text-white font-mono leading-none [text-wrap:balance]">
+                      OYEKU <span className="text-red-500 not-italic">KILLZONE</span>{' '}
+                      <span className="text-amber-400 not-italic">0</span>
+                    </h1>
+                    <p className="text-xs sm:text-sm text-slate-300 mt-2 max-w-xl font-mono leading-relaxed">
+                      Developed by Irete Labs, powered by the OSE Engine. Outmaneuver tactical AI squads and sync your score to the persistent global leaderboard.
+                    </p>
+                  </div>
                 </div>
-                <h1 className="text-4xl sm:text-6xl font-black italic tracking-tight uppercase text-white font-mono leading-none">
-                  SOLO <span className="text-amber-500">ENGAGEMENT</span>
-                </h1>
-                <p className="text-sm sm:text-base text-slate-400 mt-3 max-w-xl font-mono leading-relaxed">
-                  Play anytime at your own convenience against adaptive AI combat squads. Every completed run automatically syncs your callsign and cumulative score to the persistent global leaderboard.
-                </p>
               </div>
 
               {/* Action Buttons */}
-              <div className="flex flex-wrap items-center gap-4">
+              <div className="flex flex-wrap items-center gap-3 sm:gap-4">
                 <button
                   onClick={() =>
                     onStartSoloMatch({
@@ -399,28 +433,28 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                       roomId: 'solo-ffa-blitz',
                     })
                   }
-                  className="px-8 py-4 rounded-lg bg-amber-500 hover:bg-amber-400 active:scale-95 text-black font-black uppercase text-base tracking-wider font-mono transition-all shadow-[0_0_30px_rgba(245,158,11,0.4)] flex items-center gap-3 cursor-pointer group"
+                  className="min-h-[48px] px-6 sm:px-8 py-3.5 rounded-lg bg-amber-500 hover:bg-amber-400 active:scale-95 text-black font-black uppercase text-sm sm:text-base tracking-wider font-mono transition-all shadow-[0_0_25px_rgba(245,158,11,0.35)] flex items-center gap-2.5 cursor-pointer group whitespace-nowrap shrink-0"
                 >
                   <Play className="w-5 h-5 fill-black group-hover:scale-110 transition-transform" />
-                  <span>QUICK DEPLOY // SOLO RUN</span>
+                  <span>Quick Deploy</span>
                 </button>
 
                 <button
                   onClick={() => setActiveView('missions')}
-                  className="px-5 py-4 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700 hover:border-amber-500/50 font-bold uppercase text-xs font-mono transition-all flex items-center gap-2 cursor-pointer shadow-lg"
+                  className="min-h-[48px] px-5 py-3.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-slate-200 border border-slate-700 hover:border-amber-500/50 font-bold uppercase text-xs font-mono transition-all flex items-center gap-2 cursor-pointer shadow-lg whitespace-nowrap shrink-0"
                 >
                   <Swords className="w-4 h-4 text-amber-400" />
-                  <span>CHOOSE MODE & MAP</span>
+                  <span>Choose Mode &amp; Map</span>
                 </button>
 
                 {onOpenCustomLobby && (
                   <button
                     onClick={onOpenCustomLobby}
-                    className="px-4 py-4 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-sky-400 border border-sky-500/40 hover:border-sky-400 font-bold uppercase text-xs font-mono transition-all flex items-center gap-2 cursor-pointer shadow-lg"
+                    className="min-h-[48px] px-4 py-3.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-sky-400 border border-sky-500/40 hover:border-sky-400 font-bold uppercase text-xs font-mono transition-all flex items-center gap-2 cursor-pointer shadow-lg whitespace-nowrap shrink-0"
                     title="Open custom loadout & solo mission briefing"
                   >
                     <Crosshair className="w-4 h-4 text-sky-400" />
-                    <span>CUSTOM BRIEFING</span>
+                    <span>Custom Briefing</span>
                   </button>
                 )}
               </div>
@@ -880,13 +914,10 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                 </div>
                 <div>
                   <div className="text-[10px] uppercase font-mono text-amber-400 font-bold flex items-center gap-2">
-                    <span>MILITARY ARCHIVE // GLOBAL STANDINGS</span>
-                    <span className="px-1.5 py-0.2 text-[9px] bg-slate-800 text-slate-400 rounded border border-slate-700">
-                      LIVE
-                    </span>
+                    <span>Irete Labs · Global Standings</span>
                   </div>
                   <h2 className="text-xl sm:text-2xl font-black italic uppercase text-white font-mono">
-                    KILLZONE LEADERBOARDS
+                    OYEKU KILLZONE 0 LEADERBOARDS
                   </h2>
                 </div>
               </div>
@@ -1167,13 +1198,26 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
         )}
       </main>
 
-      {/* Military Footer Telemetry */}
-      <footer className="relative z-20 px-4 sm:px-8 py-3 border-t border-slate-900 bg-slate-950/80 flex flex-wrap items-center justify-between text-[10px] font-mono text-slate-500">
-        <div>OMEGA KILLZONE ZERO // SINGLE-PLAYER MVP • ASYNC LEADERBOARD SYNC</div>
-        <div className="flex items-center gap-4">
-          <span>SOLO ENGINE: 60FPS</span>
-          <span>VERCEL PRODUCTION READY</span>
-          <span className="text-amber-400 font-bold">CREDITS: 🪙 {playerCoins}</span>
+      {/* Studio & Game Attribution Footer */}
+      <footer className="relative z-20 px-4 sm:px-8 py-3.5 border-t border-slate-900 bg-slate-950/85 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono text-slate-400">
+        <div className="flex items-center gap-2.5">
+          <img
+            src="/assets/aistudio/irete_labs_diagonal_cutout_1823dad1.png"
+            alt="Irete Labs"
+            referrerPolicy="no-referrer"
+            className="w-5 h-5 object-contain"
+            onError={(e) => {
+              (e.currentTarget as HTMLImageElement).style.display = 'none';
+            }}
+          />
+          <span>
+            <strong className="text-slate-200">Oyeku Killzone 0</strong> · Developed by{' '}
+            <strong className="text-white">Irete Labs</strong> · Powered by the{' '}
+            <strong className="text-amber-400">OSE Engine</strong>
+          </span>
+        </div>
+        <div className="flex items-center gap-4 tabular-nums">
+          <span className="text-amber-400 font-bold">Credits: {playerCoins.toLocaleString()}</span>
         </div>
       </footer>
     </div>

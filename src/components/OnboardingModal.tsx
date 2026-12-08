@@ -152,7 +152,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
           {step === 0 && (
             <div className="space-y-4">
               <p className="text-sm text-slate-300 leading-relaxed">
-                Welcome to <strong className="text-amber-400">Killzone Zero</strong>. Every weapon fires automatically the instant an enemy enters your glowing vision cone — focus on positioning and aim!
+                Welcome to <strong className="text-amber-400">Oyeku Killzone 0</strong> by Irete Labs. Every weapon fires automatically the instant an enemy enters your glowing vision cone — focus on positioning and aim!
               </p>
 
               {/* Visual Dual-Stick Diagram */}

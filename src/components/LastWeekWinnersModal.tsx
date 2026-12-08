@@ -46,7 +46,7 @@ export const LastWeekWinnersModal: React.FC<LastWeekWinnersModalProps> = ({ winn
         </div>
 
         <p className="text-xs text-slate-400 mb-4 font-mono leading-relaxed">
-          The previous weekly combat circuit concluded with elite honours awarded. Review the reigning top 10 champions of the Killzone arena before deploying.
+          The previous weekly combat circuit concluded with elite honours awarded. Review the reigning top 10 champions of Oyeku Killzone 0 before deploying.
         </p>
 
         <div className="overflow-y-auto flex-1 pr-1 space-y-4">

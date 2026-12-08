@@ -89,7 +89,7 @@ export const OrientationGuard: React.FC<OrientationGuardProps> = ({ onOrientatio
           ROTATE DEVICE TO LANDSCAPE
         </h2>
         <p className="text-xs text-slate-400 leading-relaxed font-mono mb-6">
-          Killzone Zero requires <span className="text-amber-400 font-semibold">Landscape Orientation</span> for dual-stick tactical combat, full-map peripheral radar, and rapid-fire response.
+          Oyeku Killzone 0 requires <span className="text-amber-400 font-semibold">Landscape Orientation</span> for dual-stick tactical combat, full-map peripheral radar, and rapid-fire response.
         </p>
 
         {/* Action Controls */}

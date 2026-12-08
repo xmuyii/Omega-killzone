@@ -128,14 +128,13 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
 
         {/* Title Header */}
         <div className="text-center mb-6">
-          <div className="inline-flex items-center gap-2 bg-slate-800/90 border border-slate-700 text-slate-300 text-[10px] uppercase tracking-widest px-3 py-1 rounded font-bold mb-2 shadow-inner">
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.8)]" />
-            <span>Solo Arena Briefing • Async Global Leaderboard</span>
+          <div className="text-[11px] font-mono uppercase tracking-widest text-amber-400 font-bold mb-2">
+            Irete Labs · Powered by OSE Engine
           </div>
           <h1 className="text-3xl sm:text-4xl font-black italic tracking-tight text-white flex items-center justify-center gap-2">
-            <span>OMEGA</span>
-            <span className="text-amber-500 not-italic">KILLZONE</span>
-            <span className="text-red-500 font-mono not-italic">ZERO</span>
+            <span>OYEKU</span>
+            <span className="text-red-500 not-italic">KILLZONE</span>
+            <span className="text-amber-500 font-mono not-italic">0</span>
           </h1>
           <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
             Play solo anytime against tactical AI squads. Your score automatically syncs to the persistent leaderboard when your run completes.

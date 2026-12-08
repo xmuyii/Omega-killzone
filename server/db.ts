@@ -1003,7 +1003,7 @@ export async function getMmoSectorLiveState(sectorId: number): Promise<MmoSector
 }
 
 /**
- * Synchronizes battle results from Omega Killzone 0 directly into the persistent MMO tables:
+ * Synchronizes battle results from Oyeku Killzone 0 directly into the persistent MMO tables:
  * - Appends live battle log to public.sector_state.event_log
  * - Awards War Points, Gold, and Credits to public.players
  * - Updates public.weekly_leaderboard
@@ -1045,7 +1045,7 @@ export async function syncMmoBattleOutcome(params: {
         const battleLogEntry = {
           timestamp: new Date().toISOString(),
           type: 'killzone_combat',
-          message: `[OMEGA KILLZONE 0] Sector ${sectorNum} Outpost skirmish: Commander ${params.playerName} ${
+          message: `[OYEKU KILLZONE 0] Sector ${sectorNum} Outpost skirmish: Commander ${params.playerName} ${
             params.isWinner ? 'secured tactical victory (+35 War Points)' : 'engaged hostile forces'
           }.`,
           commander: params.playerName,

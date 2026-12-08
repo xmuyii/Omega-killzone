@@ -336,7 +336,7 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
         {/* SAT Footer Controls */}
         <div className="px-5 py-3 border-t border-slate-800 bg-slate-950/90 flex items-center justify-between">
           <div className="text-[10px] font-mono text-slate-500 flex items-center gap-2">
-            <span>Engine: <strong className="text-emerald-400">Solo Local Sim (60fps)</strong></span>
+            <span>Engine: <strong className="text-emerald-400">OSE Engine</strong> · Irete Labs</span>
             <span>•</span>
             <span>Press <kbd className="px-1 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">ESC</kbd> or <kbd className="px-1 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">P</kbd> to resume</span>
           </div>
