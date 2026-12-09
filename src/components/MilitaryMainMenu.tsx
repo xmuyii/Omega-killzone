@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { HeroId, GameMode, LeaderboardData, LeaderboardTab, MapId, TeamId } from '../types/game';
 import { HERO_DEFINITIONS, FIXED_CHARACTERS } from '../game/constants';
-import { MAP_OPTIONS } from '../game/loadoutData';
+import { MAP_OPTIONS, HERO_LORE } from '../game/loadoutData';
 import {
   Shield,
   Crosshair,
@@ -31,9 +31,11 @@ import { CharacterAvatar } from './CharacterAvatar';
 import { INITIAL_LEADERBOARD_DATA } from '../game/leaderboardData';
 import { ControlsConfig } from '../game/controlsConfig';
 import { ControlCalibrationPanel } from './ControlCalibrationPanel';
+import { RankCard, QuestsNavButton, ProgressionPanel } from './ProgressionPanel';
+import * as juiceAudio from '../game/juiceAudio';
 import keyArtHero from '../assets/images/oyeku_killzone_keyart_1796380337033.jpg';
 
-export type MenuView = 'home' | 'missions' | 'characters' | 'leaderboards' | 'settings';
+export type MenuView = 'home' | 'missions' | 'characters' | 'leaderboards' | 'quests' | 'settings';
 
 interface MilitaryMainMenuProps {
   playerName: string;
@@ -278,6 +280,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
             <Trophy className={`w-3.5 h-3.5 ${activeView === 'leaderboards' ? 'text-black' : 'text-amber-400'}`} />
             <span>RANKS</span>
           </button>
+          <QuestsNavButton active={activeView === 'quests'} onClick={() => setActiveView('quests')} />
           <button
             onClick={onOpenShop}
             className="min-h-[40px] px-3 sm:px-4 py-1.5 rounded text-xs font-mono font-bold uppercase text-emerald-400 hover:text-emerald-300 hover:bg-slate-900 border border-slate-800/80 transition-all cursor-pointer flex items-center gap-1.5 shrink-0"
@@ -583,26 +586,34 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
               </div>
             </div>
 
-            {/* Right Column: Selected Character Operative Showcase */}
-            <div className="lg:col-span-5 bg-gradient-to-b from-slate-900/80 to-slate-950/90 border border-slate-800 rounded-xl p-6 shadow-2xl relative overflow-hidden">
-              <div className="absolute top-0 right-0 bg-amber-500/10 border-b border-l border-amber-500/30 px-3 py-1 text-[10px] font-bold text-amber-400 uppercase font-mono">
-                ACTIVE OPERATOR SPEC
-              </div>
+            {/* Right Column: Rank Progression Card + Selected Character Operative Showcase */}
+            <div className="lg:col-span-5 flex flex-col gap-6">
+              <RankCard onOpenQuests={() => setActiveView('quests')} />
 
-              <div className="flex items-center gap-4 mb-4">
-                <CharacterAvatar heroId={currentHero.id} size="xl" callsign={currentHero.name} />
-                <div>
-                  <div className="text-[10px] uppercase font-mono tracking-widest text-slate-500 font-bold">
-                    FIXED CLASS // {currentHero.role.toUpperCase()}
-                  </div>
-                  <h3 className="text-2xl font-black text-white font-mono uppercase">
-                    {currentHero.name}
-                  </h3>
-                  <div className="text-xs text-amber-400 font-mono mt-0.5">
-                    {currentHero.weaponName}
+              <div className="bg-gradient-to-b from-slate-900/80 to-slate-950/90 border border-slate-800 rounded-xl p-6 shadow-2xl relative overflow-hidden">
+                <div className="absolute top-0 right-0 bg-amber-500/10 border-b border-l border-amber-500/30 px-3 py-1 text-[10px] font-bold text-amber-400 uppercase font-mono">
+                  ACTIVE OPERATOR SPEC
+                </div>
+
+                <div className="flex items-center gap-4 mb-4">
+                  <CharacterAvatar heroId={currentHero.id} size="xl" callsign={currentHero.name} />
+                  <div>
+                    <div className="text-[10px] uppercase font-mono tracking-widest text-slate-500 font-bold">
+                      FIXED CLASS // {currentHero.role.toUpperCase()}
+                    </div>
+                    <h3 className="text-2xl font-black text-white font-mono uppercase">
+                      {currentHero.name}
+                    </h3>
+                    {HERO_LORE[currentHero.id] && (
+                      <div className="text-[11px] text-amber-300/90 font-mono">
+                        {HERO_LORE[currentHero.id].callsign} · {HERO_LORE[currentHero.id].epithet}
+                      </div>
+                    )}
+                    <div className="text-xs text-amber-400 font-mono mt-0.5">
+                      {currentHero.weaponName}
+                    </div>
                   </div>
                 </div>
-              </div>
 
               <p className="text-xs text-slate-400 font-mono leading-relaxed mb-4">
                 {currentHero.description}
@@ -681,6 +692,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                     );
                   })}
                 </div>
+              </div>
               </div>
             </div>
           </div>
@@ -931,6 +943,11 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                       <h3 className="text-lg font-black font-mono text-white uppercase group-hover:text-amber-400 transition-colors">
                         {char.name}
                       </h3>
+                      {HERO_LORE[char.heroId] && (
+                        <div className="text-[10px] text-amber-300/80 font-mono">
+                          {HERO_LORE[char.heroId].callsign} · {HERO_LORE[char.heroId].epithet}
+                        </div>
+                      )}
                       <div className="text-xs text-amber-400 font-mono mb-2">
                         {char.weapon}
                       </div>
@@ -1135,7 +1152,14 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
           </div>
         )}
 
-        {/* VIEW 5: SETTINGS, CALLSIGN & CONTROL CALIBRATION */}
+        {/* VIEW 5: ÌṢẸ́ MISSIONS, RANKS & SEASON PASS */}
+        {activeView === 'quests' && (
+          <div className="max-w-4xl mx-auto w-full">
+            <ProgressionPanel onReturn={() => setActiveView('home')} />
+          </div>
+        )}
+
+        {/* VIEW 6: SETTINGS, CALLSIGN & CONTROL CALIBRATION */}
         {activeView === 'settings' && (
           <div className="max-w-2xl mx-auto w-full bg-[#080d19] border border-slate-800 rounded-xl p-4 sm:p-6 shadow-2xl space-y-6">
             <div className="flex items-center justify-between pb-4 border-b border-slate-800">
@@ -1217,6 +1241,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
                   type="button"
                   onClick={() => {
                     const muted = sounds.toggleMute();
+                    juiceAudio.setMuted(muted);
                     setSoundMuted(muted);
                   }}
                   className={`min-h-[44px] min-w-[44px] p-2.5 rounded border flex items-center justify-center transition-colors cursor-pointer ${

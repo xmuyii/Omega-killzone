@@ -3,8 +3,28 @@ import path from 'path';
 import crypto from 'crypto';
 import dotenv from 'dotenv';
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
-import { LeaderboardData, LeaderboardEntry, HeroId, MmoSectorLiveState, MmoCommanderOccupant, MmoBounty } from '../src/types/game';
+import {
+  LeaderboardData,
+  LeaderboardEntry,
+  HeroId,
+  MmoSectorLiveState,
+  MmoCommanderOccupant,
+  MmoBounty,
+  ProgressionState,
+  RankTierId,
+  QuestKind,
+  MatchProgressInput,
+  MatchProgressionSummary,
+} from '../src/types/game';
 import { INITIAL_LEADERBOARD_DATA } from '../src/game/leaderboardData';
+import {
+  defaultProgression,
+  normalizeProgression,
+  computeMatchProgression,
+  claimReward,
+  unlockCosmeticPure,
+  equipCosmeticPure,
+} from '../src/game/loadoutData';
 import { isBotPlayer } from '../src/game/botUtils';
 
 // Load local .env / .env.local if present (safe no-op in cloud environments)
@@ -27,6 +47,10 @@ export interface PlayerProfile {
   equippedHero: HeroId;
   updatedAt: number;
   passcodeHash?: string;
+  xp?: number;
+  level?: number;
+  rankTier?: RankTierId;
+  progression?: ProgressionState;
   // Synced from persistent MMO 'players' table:
   mmoUserId?: string;
   mmoBaseName?: string;
@@ -480,6 +504,13 @@ export async function findExistingProfile(callsign: string): Promise<PlayerProfi
         lastSupabaseLookupError = error.message || 'Supabase query error';
         console.warn('[Database] Profile lookup query error:', lastSupabaseLookupError);
       } else if (data) {
+        const progression = normalizeProgression(
+          data.progression && typeof data.progression === 'object' && Object.keys(data.progression).length > 0
+            ? data.progression
+            : data.xp
+            ? { xp: data.xp }
+            : null
+        );
         const profile: PlayerProfile = {
           callsign: data.callsign,
           tokens: data.tokens ?? 500,
@@ -492,6 +523,10 @@ export async function findExistingProfile(callsign: string): Promise<PlayerProfi
           equippedHero: (data.equipped_hero as HeroId) || 'assault',
           teleportCharges: data.teleport_charges ?? 5,
           passcodeHash: data.passcode_hash || undefined,
+          xp: progression.xp,
+          level: progression.level,
+          rankTier: progression.rankTier,
+          progression,
           updatedAt: data.updated_at ? new Date(data.updated_at).getTime() : Date.now(),
         };
         playerProfilesCache.set(key, profile);
@@ -524,6 +559,13 @@ export async function getPlayerProfile(callsign: string): Promise<PlayerProfile>
         .maybeSingle();
 
       if (!error && data) {
+        const progression = normalizeProgression(
+          data.progression && typeof data.progression === 'object' && Object.keys(data.progression).length > 0
+            ? data.progression
+            : data.xp
+            ? { xp: data.xp }
+            : null
+        );
         profile = {
           callsign: data.callsign,
           tokens: data.tokens ?? 500,
@@ -536,6 +578,10 @@ export async function getPlayerProfile(callsign: string): Promise<PlayerProfile>
           equippedHero: (data.equipped_hero as HeroId) || 'assault',
           teleportCharges: data.teleport_charges ?? 5,
           passcodeHash: data.passcode_hash || undefined,
+          xp: progression.xp,
+          level: progression.level,
+          rankTier: progression.rankTier,
+          progression,
           updatedAt: data.updated_at ? new Date(data.updated_at).getTime() : Date.now(),
         };
       }
@@ -620,6 +666,7 @@ export async function savePlayerProfile(profile: Partial<PlayerProfile> & { call
   const key = profile.callsign.trim().toLowerCase();
   const existing = await getPlayerProfile(profile.callsign);
 
+  const normalizedProg = normalizeProgression(profile.progression ?? existing.progression);
   const updated: PlayerProfile = {
     ...existing,
     ...profile,
@@ -635,6 +682,10 @@ export async function savePlayerProfile(profile: Partial<PlayerProfile> & { call
     teleportCharges: profile.teleportCharges !== undefined ? profile.teleportCharges : (existing.teleportCharges ?? 5),
     bountyTimeoutUntil: profile.bountyTimeoutUntil !== undefined ? profile.bountyTimeoutUntil : existing.bountyTimeoutUntil,
     passcodeHash: profile.passcodeHash !== undefined ? profile.passcodeHash : existing.passcodeHash,
+    progression: normalizedProg,
+    xp: normalizedProg.xp,
+    level: normalizedProg.level,
+    rankTier: normalizedProg.rankTier,
     updatedAt: Date.now(),
   };
 
@@ -644,24 +695,35 @@ export async function savePlayerProfile(profile: Partial<PlayerProfile> & { call
   // Async sync to Supabase if configured
   const sb = initSupabase();
   if (sb) {
+    const baseRow = {
+      callsign: key,
+      tokens: updated.tokens,
+      kills: updated.kills,
+      deaths: updated.deaths,
+      wins: updated.wins,
+      matches: updated.matches,
+      high_score: updated.highScore,
+      unlocked_items: updated.unlockedItems,
+      equipped_hero: updated.equippedHero,
+      teleport_charges: updated.teleportCharges ?? 5,
+      passcode_hash: updated.passcodeHash,
+      updated_at: new Date().toISOString(),
+    };
     try {
-      await sb.from('player_profiles').upsert(
+      const { error } = await sb.from('player_profiles').upsert(
         {
-          callsign: key,
-          tokens: updated.tokens,
-          kills: updated.kills,
-          deaths: updated.deaths,
-          wins: updated.wins,
-          matches: updated.matches,
-          high_score: updated.highScore,
-          unlocked_items: updated.unlockedItems,
-          equipped_hero: updated.equippedHero,
-          teleport_charges: updated.teleportCharges ?? 5,
-          passcode_hash: updated.passcodeHash,
-          updated_at: new Date().toISOString(),
+          ...baseRow,
+          progression: updated.progression,
+          xp: updated.xp,
+          level: updated.level,
+          rank_tier: updated.rankTier,
         },
         { onConflict: 'callsign' }
       );
+      if (error && (String(error.code) === '42703' || String(error.code) === 'PGRST204' || (error.message || '').includes('progression'))) {
+        // Fallback before supabase_progression.sql is run
+        await sb.from('player_profiles').upsert(baseRow, { onConflict: 'callsign' });
+      }
     } catch (err) {
       console.warn('[Database] Could not upsert player profile to Supabase:', err);
     }
@@ -1747,24 +1809,35 @@ export async function persistProfileCredentials(
 
   const sb = initSupabase();
   if (sb) {
+    const normalizedProg = normalizeProgression(profile.progression);
+    const baseRow = {
+      callsign: key,
+      tokens: profile.tokens,
+      kills: profile.kills,
+      deaths: profile.deaths,
+      wins: profile.wins,
+      matches: profile.matches,
+      high_score: profile.highScore,
+      unlocked_items: profile.unlockedItems,
+      equipped_hero: profile.equippedHero,
+      teleport_charges: profile.teleportCharges ?? 5,
+      passcode_hash: profile.passcodeHash,
+      updated_at: new Date().toISOString(),
+    };
     try {
-      const { error } = await sb.from('player_profiles').upsert(
+      let { error } = await sb.from('player_profiles').upsert(
         {
-          callsign: key,
-          tokens: profile.tokens,
-          kills: profile.kills,
-          deaths: profile.deaths,
-          wins: profile.wins,
-          matches: profile.matches,
-          high_score: profile.highScore,
-          unlocked_items: profile.unlockedItems,
-          equipped_hero: profile.equippedHero,
-          teleport_charges: profile.teleportCharges ?? 5,
-          passcode_hash: profile.passcodeHash,
-          updated_at: new Date().toISOString(),
+          ...baseRow,
+          progression: normalizedProg,
+          xp: normalizedProg.xp,
+          level: normalizedProg.level,
+          rank_tier: normalizedProg.rankTier,
         },
         { onConflict: 'callsign' }
       );
+      if (error && ((error.message || '').includes('progression') || (error.message || '').includes('rank_tier'))) {
+        ({ error } = await sb.from('player_profiles').upsert(baseRow, { onConflict: 'callsign' }));
+      }
 
       if (error) {
         const msg = error.message || 'Database write rejected';
@@ -2014,5 +2087,140 @@ export async function resetOperativePin(
     token,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Server-authoritative Progression, Quests, Season Pass & Cosmetics
+// ---------------------------------------------------------------------------
+
+export async function getProfileProgression(callsign: string): Promise<{
+  progression: ProgressionState;
+  tokens: number;
+}> {
+  const prof = await getPlayerProfile(callsign);
+  const progression = normalizeProgression(prof.progression ?? defaultProgression());
+  return { progression, tokens: prof.tokens };
+}
+
+export async function recordMatchProgressionForProfile(
+  callsign: string,
+  input: MatchProgressInput,
+  statsDelta?: {
+    kills?: number;
+    deaths?: number;
+    wins?: number;
+    score?: number;
+    heroId?: HeroId;
+    coinsAwarded?: number;
+  }
+): Promise<{
+  profile: PlayerProfile;
+  progression: ProgressionState;
+  progressionSummary: MatchProgressionSummary;
+}> {
+  const existing = await getPlayerProfile(callsign);
+  const { state: nextProg, result } = computeMatchProgression(existing.progression, input);
+  const baseCoins = statsDelta?.coinsAwarded ?? input.coinsAwarded ?? 0;
+
+  const updated = await savePlayerProfile({
+    callsign: existing.callsign,
+    tokens: existing.tokens + baseCoins + result.coinsBonus,
+    kills: existing.kills + (statsDelta?.kills ?? input.kills),
+    deaths: existing.deaths + (statsDelta?.deaths ?? input.deaths),
+    wins: existing.wins + (statsDelta?.wins ?? (input.isVictory ? 1 : 0)),
+    matches: existing.matches + 1,
+    highScore: Math.max(existing.highScore, statsDelta?.score ?? input.score),
+    equippedHero: statsDelta?.heroId || existing.equippedHero,
+    progression: nextProg,
+    xp: nextProg.xp,
+    level: nextProg.level,
+    rankTier: nextProg.rankTier,
+  });
+
+  return {
+    profile: updated,
+    progression: nextProg,
+    progressionSummary: result,
+  };
+}
+
+export async function claimProgressionRewardForProfile(
+  callsign: string,
+  kind: QuestKind,
+  id: string | number
+): Promise<
+  | {
+      ok: true;
+      progression: ProgressionState;
+      tokens: number;
+      grant: { xp: number; coins: number; cosmeticId?: string; levelUp: boolean; rankedUp: boolean };
+    }
+  | { ok: false; error: string }
+> {
+  const existing = await getPlayerProfile(callsign);
+  const res = claimReward(existing.progression, kind, id);
+  if (!res.ok) {
+    return { ok: false, error: 'error' in res ? res.error : 'Unable to claim reward.' };
+  }
+
+  const nextTokens = existing.tokens + res.grant.coins;
+  await savePlayerProfile({
+    callsign: existing.callsign,
+    tokens: nextTokens,
+    progression: res.state,
+    xp: res.state.xp,
+    level: res.state.level,
+    rankTier: res.state.rankTier,
+  });
+
+  return {
+    ok: true,
+    progression: res.state,
+    tokens: nextTokens,
+    grant: res.grant,
+  };
+}
+
+export async function updateProfileCosmetics(
+  callsign: string,
+  payload: { unlock?: string; equip?: string }
+): Promise<
+  | { ok: true; progression: ProgressionState; tokens: number }
+  | { ok: false; error: string }
+> {
+  const existing = await getPlayerProfile(callsign);
+  let state = normalizeProgression(existing.progression);
+  let tokens = existing.tokens;
+
+  if (typeof payload.unlock === 'string' && payload.unlock.trim()) {
+    const unlocked = unlockCosmeticPure(state, payload.unlock.trim());
+    if (!unlocked.ok) return { ok: false, error: 'error' in unlocked ? unlocked.error : 'Locked.' };
+    if (unlocked.cost > 0) {
+      if (tokens < unlocked.cost) {
+        return { ok: false, error: 'Not enough tokens.' };
+      }
+      tokens -= unlocked.cost;
+    }
+    const equipped = equipCosmeticPure(unlocked.state, payload.unlock.trim());
+    state = equipped.ok ? equipped.state : unlocked.state;
+  }
+
+  if (typeof payload.equip === 'string' && payload.equip.trim()) {
+    const equipped = equipCosmeticPure(state, payload.equip.trim());
+    if (!equipped.ok) return { ok: false, error: 'error' in equipped ? equipped.error : 'Not unlocked.' };
+    state = equipped.state;
+  }
+
+  await savePlayerProfile({
+    callsign: existing.callsign,
+    tokens,
+    progression: state,
+    xp: state.xp,
+    level: state.level,
+    rankTier: state.rankTier,
+  });
+
+  return { ok: true, progression: state, tokens };
+}
+
 
 

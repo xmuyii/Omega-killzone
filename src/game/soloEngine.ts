@@ -47,7 +47,20 @@ export interface SoloEngineCallbacks {
   onStreak?: (streak: StreakEvent) => void;
   onAssist?: (assist: AssistEvent) => void;
   onShot?: (heroId: HeroId, isLocal: boolean, x: number, y: number, angle: number, color: string) => void;
-  onPlayerDamaged?: (x: number, y: number, damage: number, isArmor: boolean) => void;
+  onPlayerDamaged?: (
+    x: number,
+    y: number,
+    damage: number,
+    isArmor: boolean,
+    meta?: {
+      shooterId?: string;
+      victimId?: string;
+      isKill?: boolean;
+      killStreak?: number;
+      weaponId?: WeaponId;
+      isCrit?: boolean;
+    }
+  ) => void;
   onExplosion?: (x: number, y: number) => void;
   onMatchEnd?: (summary: SoloMatchSummary) => void;
 }
@@ -1057,8 +1070,17 @@ export class SoloGameEngine {
 
     victim.hp -= damage;
 
+    const willKill = victim.hp <= 0;
+    const prevStreak = attacker ? (this.playerKillStreaks[attacker.id]?.lifeStreak ?? 0) : 0;
+
     if (victim.id === this.localPlayerId || attackerId === this.localPlayerId) {
-      this.callbacks.onPlayerDamaged?.(victim.x, victim.y, Math.max(1, damage), hadArmor);
+      this.callbacks.onPlayerDamaged?.(victim.x, victim.y, Math.max(1, damage), hadArmor, {
+        shooterId: attackerId,
+        victimId: victim.id,
+        isKill: willKill,
+        killStreak: willKill ? prevStreak + 1 : prevStreak,
+        weaponId: attacker?.weaponId,
+      });
     }
 
     if (attacker) {

@@ -2,6 +2,7 @@ import { PlayerState, Wall, Bush, Pickup, SoundEcho, Bullet, HeroId, Turret, Saf
 import { HERO_DEFINITIONS, MAP_CONFIG } from './constants';
 import { castRay, hasLineOfSight, filterWallsNear } from './raycast';
 import { detectTheme, drawThemedFloor, drawThemedWall, drawThemedBush, drawOperative, ThemeId } from './visuals';
+import { JuiceFX, HitEvent } from './juice';
 
 export interface FloatingText {
   id: string;
@@ -47,12 +48,17 @@ export class CanvasRenderer {
   private lastRenderTime: number = 0;
   private playerPrevPos: Map<string, { x: number; y: number; lastMove: number }> = new Map();
   private interpPlayers: Map<string, { x: number; y: number; angle: number }> = new Map();
+  private juiceFx: JuiceFX = new JuiceFX();
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Cannot acquire 2D context');
     this.ctx = context;
+  }
+
+  public addHitFx(event: HitEvent) {
+    this.juiceFx.hit(event);
   }
 
   public resize(width: number, height: number) {
@@ -181,6 +187,7 @@ export class CanvasRenderer {
     const now = performance.now();
     const dt = this.lastRenderTime > 0 ? Math.min(0.05, Math.max(0.001, (now - this.lastRenderTime) / 1000)) : 0.016;
     this.lastRenderTime = now;
+    this.juiceFx.update(dt * 1000);
     const playerAlpha = 1 - Math.exp(-22 * dt);
     const angleAlpha = 1 - Math.exp(-24 * dt);
     const cameraAlpha = 1 - Math.exp(-11 * dt);
@@ -266,7 +273,10 @@ export class CanvasRenderer {
       }
     }
 
-    // Apply visceral screen shake
+    // Apply visceral screen shake (kill splatter + JuiceFX weapon punch)
+    const juiceShake = this.juiceFx.shakeOffset();
+    this.cameraX += juiceShake.x;
+    this.cameraY += juiceShake.y;
     if (this.screenShake > 0) {
       this.cameraX += (Math.random() - 0.5) * this.screenShake;
       this.cameraY += (Math.random() - 0.5) * this.screenShake;
@@ -395,6 +405,7 @@ export class CanvasRenderer {
 
     // 12. Draw Floating Damage Numbers
     this.drawFloatingTexts(ctx, now);
+    this.juiceFx.drawWorld(ctx);
 
     ctx.restore();
 
@@ -402,6 +413,9 @@ export class CanvasRenderer {
     if (localPlayer && !isSpectating) {
       this.drawOffscreenThreats(ctx, offscreenEnemies, width, height);
     }
+
+    // 14. Screen-space hit-marker and incoming damage flash
+    this.juiceFx.drawScreen(ctx, width, height);
   }
 
   private drawRespawnBeacon(ctx: CanvasRenderingContext2D, p: PlayerState, now: number) {

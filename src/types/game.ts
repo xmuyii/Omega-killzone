@@ -53,9 +53,19 @@ export type WeaponId =
   | 'dragonfire_shotgun'
   | 'plasma_carbine'
   | 'void_railgun'
-  | 'arc_blaster';
+  | 'arc_blaster'
+  | 'oshosi_arrowgun'
+  | 'ogun_lmg'
+  | 'sango_stormcaster'
+  | 'osun_brassgun';
 
 export type EffectId = 'neon_cyan' | 'crimson_blood' | 'void_purple' | 'golden_royale';
+
+export interface WeaponJuice {
+  shake: number;
+  hitStopMs: number;
+  tone: 'tick' | 'thump' | 'crack' | 'zap' | 'ring';
+}
 
 export interface CustomWeaponDef {
   id: WeaponId;
@@ -75,6 +85,8 @@ export interface CustomWeaponDef {
   specializedHeroName?: string;
   upgradeTier?: string;
   statBonusText?: string;
+  traits?: string[];
+  juice?: WeaponJuice;
 }
 
 export interface CustomEffectDef {
@@ -496,6 +508,118 @@ export type ServerMessage =
       reason: string;
     };
 
+export type RankTierId =
+  | 'omo_ogun'
+  | 'ode'
+  | 'jagunjagun'
+  | 'ogagun'
+  | 'seriki'
+  | 'balogun'
+  | 'aare'
+  | 'oluwo';
+
+export type CosmeticSlot = 'skin' | 'trail' | 'emblem' | 'camo';
+export type CosmeticRarity = 'common' | 'rare' | 'epic' | 'legendary';
+
+export type QuestMetric =
+  | 'kills'
+  | 'assists'
+  | 'wins'
+  | 'matches'
+  | 'score'
+  | 'ffa_matches'
+  | 'tdm_matches'
+  | 'br_matches'
+  | 'training_matches';
+
+export type QuestKind = 'daily' | 'career' | 'pass';
+
+export interface EquippedCosmetics {
+  skinId: string;
+  trailId: string;
+  emblemId: string;
+  camoId: string;
+}
+
+export interface CareerStats {
+  kills: number;
+  assists: number;
+  wins: number;
+  matches: number;
+  score: number;
+  ffa_matches: number;
+  tdm_matches: number;
+  br_matches: number;
+  training_matches: number;
+  deaths: number;
+  xpEarned: number;
+}
+
+export interface ProgressionState {
+  version: number;
+  xp: number;
+  level: number;
+  rankTier: RankTierId;
+  unlockedCosmetics: string[];
+  equipped: EquippedCosmetics;
+  badges: string[];
+  career: CareerStats;
+  quests: {
+    dayKey: string;
+    daily: Record<string, number>;
+    dailyClaimed: string[];
+    careerClaimed: string[];
+    streakDays: number;
+    lastPlayDayKey: string;
+  };
+  battlePass: {
+    season: string;
+    seasonXp: number;
+    claimedTiers: number[];
+  };
+  updatedAt: number;
+}
+
+export interface XpBreakdownLine {
+  id: string;
+  label: string;
+  yoruba?: string;
+  amount: number;
+}
+
+export interface CoinBreakdownLine {
+  id: string;
+  label: string;
+  amount: number;
+}
+
+export interface MatchProgressInput {
+  kills: number;
+  deaths: number;
+  assists: number;
+  score: number;
+  isVictory: boolean;
+  gameMode: GameMode;
+  coinsAwarded?: number;
+}
+
+export interface MatchProgressionSummary {
+  xpEarned: number;
+  xpBreakdown: XpBreakdownLine[];
+  xpBefore: number;
+  xpAfter: number;
+  levelBefore: number;
+  levelAfter: number;
+  rankBefore: RankTierId;
+  rankAfter: RankTierId;
+  leveledUp: boolean;
+  rankedUp: boolean;
+  coinsBonus: number;
+  coinsBonusLines: CoinBreakdownLine[];
+  questsCompleted: string[];
+  newUnlocks: string[];
+}
+
 export interface LeaderboardEntry {
   id: string;
   name: string;
@@ -510,6 +634,8 @@ export interface LeaderboardEntry {
   title?: string;
   lastActive?: string;
   level?: number;
+  xp?: number;
+  rankTier?: RankTierId;
   warPoints?: number;
   baseName?: string;
   weekKey?: string;
@@ -550,5 +676,10 @@ export interface PlayerProfile {
   updatedAt?: number;
   hasPasscode?: boolean;
   hasRecoveryKey?: boolean;
+  xp?: number;
+  level?: number;
+  rankTier?: RankTierId;
+  progression?: ProgressionState;
 }
+
 

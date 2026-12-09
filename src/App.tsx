@@ -54,7 +54,14 @@ import {
   getTurretInventory,
   setTurretInventory,
   saveEquippedLoadout,
+  CUSTOM_WEAPONS,
 } from './game/loadoutData';
+import {
+  setProgressionAuthToken,
+  pullProgressionFromServer,
+  applySubmitResponse,
+} from './utils/progressionApi';
+import * as juiceAudio from './game/juiceAudio';
 
 function sanitizeLeaderboardPayload(raw: any): LeaderboardData {
   const cleanList = (list: any) =>
@@ -327,7 +334,9 @@ export default function App() {
             score: summary.score,
             kills: summary.kills,
             deaths: summary.deaths,
+            assists: summary.assists,
             wins: summary.isVictory ? 1 : 0,
+            gameMode: summary.gameMode,
             heroId: heroUsed,
             coinsAwarded: summary.coinsAwarded,
             roomId: activeRoomId,
@@ -338,6 +347,7 @@ export default function App() {
 
         if (res.ok) {
           const data = await res.json();
+          applySubmitResponse(data);
           if (data?.leaderboard) {
             const clean = sanitizeLeaderboardPayload(data.leaderboard);
             setLeaderboardData(clean);
@@ -440,10 +450,24 @@ export default function App() {
             }
             rendererRef.current?.addMuzzleFlash(x, y, angle, color);
           },
-          onPlayerDamaged: (x, y, damage, isArmor) => {
-            sounds.playHit(isArmor);
-            rendererRef.current?.addDamageText(x, y, Math.round(damage), isArmor);
-            rendererRef.current?.addImpactSparks(x, y, '#ef4444');
+          onPlayerDamaged: (x, y, damage, isArmor, meta) => {
+            const isIncoming = meta?.victimId === playerIdRef.current;
+            const wJuice = meta?.weaponId ? CUSTOM_WEAPONS[meta.weaponId]?.juice : undefined;
+            if (rendererRef.current) {
+              rendererRef.current.addHitFx({
+                x,
+                y,
+                damage: Math.max(1, damage),
+                crit: meta?.isCrit,
+                kill: meta?.isKill,
+                killStreak: meta?.killStreak,
+                weaponJuice: wJuice,
+                incoming: isIncoming,
+              });
+              rendererRef.current.addImpactSparks(x, y, isArmor ? '#38bdf8' : '#ef4444');
+            } else {
+              sounds.playHit(isArmor);
+            }
           },
           onExplosion: (x, y) => {
             rendererRef.current?.addImpactSparks(x, y, '#f97316');
@@ -551,9 +575,28 @@ export default function App() {
             }
             rendererRef.current?.addMuzzleFlash(msg.x, msg.y, msg.angle, msg.color);
           } else if (msg.type === 'damage_fx') {
-            sounds.playHit(Boolean(msg.isArmor));
-            rendererRef.current?.addDamageText(msg.x, msg.y, Math.round(msg.damage || 1), Boolean(msg.isArmor));
-            rendererRef.current?.addImpactSparks(msg.x, msg.y, '#ef4444');
+            const isIncoming = msg.victimId === playerIdRef.current;
+            const isLocalDealer = !msg.shooterId || msg.shooterId === playerIdRef.current;
+            if (rendererRef.current && (isIncoming || isLocalDealer)) {
+              const wJuice =
+                msg.weaponId && CUSTOM_WEAPONS[msg.weaponId as WeaponId]
+                  ? CUSTOM_WEAPONS[msg.weaponId as WeaponId].juice
+                  : undefined;
+              rendererRef.current.addHitFx({
+                x: msg.x,
+                y: msg.y,
+                damage: Math.round(msg.damage || 1),
+                crit: Boolean(msg.isCrit),
+                kill: Boolean(msg.isKill),
+                killStreak: typeof msg.killStreak === 'number' ? msg.killStreak : undefined,
+                weaponJuice: wJuice,
+                incoming: isIncoming,
+              });
+              rendererRef.current.addImpactSparks(msg.x, msg.y, msg.isArmor ? '#38bdf8' : '#ef4444');
+            } else {
+              sounds.playHit(Boolean(msg.isArmor));
+              rendererRef.current?.addImpactSparks(msg.x, msg.y, '#ef4444');
+            }
           } else if (msg.type === 'explosion_fx') {
             rendererRef.current?.addImpactSparks(msg.x, msg.y, '#f97316');
           } else if (msg.type === 'pong' && typeof msg.clientTime === 'number') {
@@ -676,6 +719,7 @@ export default function App() {
 
   const handleToggleMute = useCallback(() => {
     const muted = sounds.toggleMute();
+    juiceAudio.setMuted(muted);
     setIsMuted(muted);
   }, []);
 
@@ -1084,6 +1128,7 @@ export default function App() {
           }}
           onEquipChange={handleEquipChange}
           onTurretBuy={handleTurretBuy}
+          onCosmeticChange={() => setPlayerCoins(getPlayerCoins())}
         />
       )}
 
@@ -1220,9 +1265,11 @@ export default function App() {
           setPlayerName(verified);
           setAuthenticatedCallsign(verified);
           authenticatedCallsignRef.current = verified;
+          setProgressionAuthToken(token || null);
           if (token) {
             setAuthToken(token);
             authTokenRef.current = token;
+            void pullProgressionFromServer();
           }
           try {
             sessionStorage.setItem('be_player_name', verified);
@@ -1243,6 +1290,7 @@ export default function App() {
           }
         }}
         onLogout={() => {
+          setProgressionAuthToken(null);
           setAuthToken(null);
           setAuthenticatedCallsign(null);
           authTokenRef.current = null;

@@ -1,5 +1,5 @@
 import express from 'express';
-import { HeroId } from '../src/types/game';
+import { GameMode, HeroId, QuestKind } from '../src/types/game';
 import { INITIAL_LEADERBOARD_DATA } from '../src/game/leaderboardData';
 import {
   getPlayerProfile,
@@ -24,9 +24,15 @@ import {
   sanitizeProfileForClient,
   syncMmoBattleOutcome,
   checkDatabaseHealth,
+  getProfileProgression,
+  recordMatchProgressionForProfile,
+  claimProgressionRewardForProfile,
+  updateProfileCosmetics,
 } from './db';
 
 const VALID_HEROES: HeroId[] = ['sniper', 'shotgun', 'assault', 'marksman'];
+const VALID_MODES: GameMode[] = ['ffa', 'tdm', 'br', 'training'];
+const VALID_QUEST_KINDS: QuestKind[] = ['daily', 'career', 'pass'];
 
 function sanitizeCallsign(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -304,6 +310,76 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
     }
   });
 
+  app.get('/api/progression/me', async (req, res) => {
+    try {
+      const session = extractBearerSession(req);
+      if (!session) {
+        return res.status(401).json({ success: false, error: 'Operative sign-in required.' });
+      }
+      const data = await getProfileProgression(session.callsign);
+      res.json({ success: true, progression: data.progression, tokens: data.tokens });
+    } catch {
+      res.status(500).json({ success: false, error: 'Unable to load progression.' });
+    }
+  });
+
+  app.post('/api/progression/claim', async (req, res) => {
+    try {
+      const session = extractBearerSession(req);
+      if (!session) {
+        return res.status(401).json({ success: false, error: 'Operative sign-in required.' });
+      }
+      const kind = req.body?.kind;
+      const id = req.body?.id;
+      if (typeof kind !== 'string' || !VALID_QUEST_KINDS.includes(kind as QuestKind)) {
+        return res.status(400).json({ success: false, error: 'Invalid reward kind.' });
+      }
+      if (typeof id !== 'string' && typeof id !== 'number') {
+        return res.status(400).json({ success: false, error: 'Invalid reward id.' });
+      }
+      const outcome = await claimProgressionRewardForProfile(session.callsign, kind as QuestKind, id);
+      if (!outcome.ok) {
+        return res.status(400).json({
+          success: false,
+          error: 'error' in outcome ? outcome.error : 'Unable to claim progression reward.',
+        });
+      }
+      res.json({
+        success: true,
+        progression: outcome.progression,
+        tokens: outcome.tokens,
+        grant: outcome.grant,
+      });
+    } catch {
+      res.status(500).json({ success: false, error: 'Unable to claim progression reward.' });
+    }
+  });
+
+  app.post('/api/progression/cosmetics', async (req, res) => {
+    try {
+      const session = extractBearerSession(req);
+      if (!session) {
+        return res.status(401).json({ success: false, error: 'Operative sign-in required.' });
+      }
+      const unlock = typeof req.body?.unlock === 'string' ? req.body.unlock.slice(0, 64) : undefined;
+      const equip = typeof req.body?.equip === 'string' ? req.body.equip.slice(0, 64) : undefined;
+      const outcome = await updateProfileCosmetics(session.callsign, { unlock, equip });
+      if (!outcome.ok) {
+        return res.status(400).json({
+          success: false,
+          error: 'error' in outcome ? outcome.error : 'Unable to update cosmetics.',
+        });
+      }
+      res.json({
+        success: true,
+        progression: outcome.progression,
+        tokens: outcome.tokens,
+      });
+    } catch {
+      res.status(500).json({ success: false, error: 'Unable to update cosmetics.' });
+    }
+  });
+
   app.get('/api/leaderboard', async (req, res) => {
     try {
       if (req.query.sector === '8' || req.query.sectorId === '8') {
@@ -360,12 +436,17 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
       const score = clampInt(body.score, 0, 100000, 0);
       const kills = clampInt(body.kills, 0, 500, 0);
       const deaths = clampInt(body.deaths, 0, 500, 0);
+      const assists = clampInt(body.assists, 0, 500, 0);
       const wins = clampInt(body.wins, 0, 1, 0);
       const coinsAwarded = clampInt(body.coinsAwarded, 0, 5000, 0);
       const heroId: HeroId =
         typeof body.heroId === 'string' && VALID_HEROES.includes(body.heroId as HeroId)
           ? (body.heroId as HeroId)
           : 'assault';
+      const gameMode: GameMode =
+        typeof body.gameMode === 'string' && VALID_MODES.includes(body.gameMode as GameMode)
+          ? (body.gameMode as GameMode)
+          : 'ffa';
 
       if (isBotPlayer(cleanName, Boolean(body.isBot))) {
         return res.json({
@@ -380,16 +461,27 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
         return res.json({ success: true, ignored: true, leaderboard });
       }
 
-      const updatedProfile = await savePlayerProfile({
-        callsign: verifiedProfile.callsign,
-        tokens: verifiedProfile.tokens + coinsAwarded,
-        kills: verifiedProfile.kills + kills,
-        deaths: verifiedProfile.deaths + deaths,
-        wins: verifiedProfile.wins + wins,
-        matches: verifiedProfile.matches + 1,
-        highScore: Math.max(verifiedProfile.highScore, score),
-        equippedHero: heroId,
-      });
+      const progUpdate = await recordMatchProgressionForProfile(
+        verifiedProfile.callsign,
+        {
+          kills,
+          deaths,
+          assists,
+          score,
+          isVictory: wins > 0,
+          gameMode,
+          coinsAwarded,
+        },
+        {
+          kills,
+          deaths,
+          wins,
+          score,
+          heroId,
+          coinsAwarded,
+        }
+      );
+      const updatedProfile = progUpdate.profile;
 
       const isSector8 =
         body.sectorNumber === 8 ||
@@ -433,6 +525,8 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
         success: true,
         leaderboard,
         profile: sanitizeProfileForClient(updatedProfile),
+        progression: progUpdate.progression,
+        progressionSummary: progUpdate.progressionSummary,
         sector: isSector8 ? 8 : undefined,
       });
     } catch {
