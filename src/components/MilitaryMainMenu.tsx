@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { HeroId, GameMode, LeaderboardData, LeaderboardTab, MapId, TeamId } from '../types/game';
+import { LegalDocTab, LEGAL_CONFIG } from '../config/legal';
 import { HERO_DEFINITIONS, FIXED_CHARACTERS } from '../game/constants';
 import { MAP_OPTIONS, HERO_LORE } from '../game/loadoutData';
 import {
@@ -56,6 +57,7 @@ interface MilitaryMainMenuProps {
   controlsConfig: ControlsConfig;
   onChangeControlsConfig: (next: ControlsConfig) => void;
   onOpenOnboarding: () => void;
+  onOpenLegal?: (tab: LegalDocTab) => void;
   externalViewRequest?: { view: MenuView; nonce: number } | null;
 }
 
@@ -125,6 +127,7 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
   controlsConfig,
   onChangeControlsConfig,
   onOpenOnboarding,
+  onOpenLegal,
   externalViewRequest,
 }) => {
   const [activeView, setActiveView] = useState<MenuView>('home');
@@ -1282,27 +1285,77 @@ export const MilitaryMainMenu: React.FC<MilitaryMainMenuProps> = ({
         )}
       </main>
 
-      {/* Studio & Game Attribution Footer */}
-      <footer className="relative z-20 px-4 sm:px-8 py-3.5 border-t border-slate-900 bg-slate-950/85 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono text-slate-400">
-        <div className="flex items-center gap-2.5">
-          <img
-            src="/assets/aistudio/irete_labs_diagonal_cutout_1823dad1.png"
-            alt="Irete Labs"
-            referrerPolicy="no-referrer"
-            className="w-5 h-5 object-contain"
-            onError={(e) => {
-              (e.currentTarget as HTMLImageElement).style.display = 'none';
-            }}
-          />
-          <span>
-            <strong className="text-slate-200">Oyeku Killzone 0</strong> · Developed by{' '}
-            <strong className="text-white">Irete Labs</strong> · Powered by the{' '}
-            <strong className="text-amber-400">OSE Engine</strong>
-          </span>
+      {/* Studio, Legal & Closed-Loop Compliance Footer */}
+      <footer className="relative z-20 px-4 sm:px-8 py-4 border-t border-slate-900 bg-slate-950/90 text-[11px] font-mono text-slate-400 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <img
+              src="/assets/aistudio/irete_labs_diagonal_cutout_1823dad1.png"
+              alt="Irete Labs"
+              referrerPolicy="no-referrer"
+              className="w-5 h-5 object-contain"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = 'none';
+              }}
+            />
+            <span>
+              <strong className="text-slate-200">Oyeku Killzone 0</strong> · Developed by{' '}
+              <strong className="text-white">Irete Labs</strong> · Powered by the{' '}
+              <strong className="text-amber-400">OSE Engine</strong>
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 sm:gap-4 tabular-nums">
+            {onOpenLegal && (
+              <div className="flex flex-wrap items-center gap-2.5 text-slate-300">
+                <a
+                  href="/terms"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenLegal('terms');
+                  }}
+                  className="hover:text-amber-400 underline underline-offset-4 transition-colors whitespace-nowrap"
+                >
+                  Terms of Service
+                </a>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <a
+                  href="/privacy"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenLegal('privacy');
+                  }}
+                  className="hover:text-amber-400 underline underline-offset-4 transition-colors whitespace-nowrap"
+                >
+                  Privacy Policy
+                </a>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <a
+                  href="/refunds"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onOpenLegal('refunds');
+                  }}
+                  className="hover:text-amber-400 underline underline-offset-4 transition-colors whitespace-nowrap"
+                >
+                  Refund Policy
+                </a>
+                <span aria-hidden="true" className="text-slate-600">·</span>
+                <a
+                  href={`mailto:${LEGAL_CONFIG.supportEmail}`}
+                  className="hover:text-amber-400 underline underline-offset-4 transition-colors whitespace-nowrap"
+                >
+                  Support
+                </a>
+              </div>
+            )}
+            <span className="text-amber-400 font-bold">In-Game Credits: {playerCoins.toLocaleString()}</span>
+          </div>
         </div>
-        <div className="flex items-center gap-4 tabular-nums">
-          <span className="text-amber-400 font-bold">Credits: {playerCoins.toLocaleString()}</span>
-        </div>
+
+        <p className="text-[11px] text-slate-400/90 leading-relaxed border-t border-slate-900/80 pt-2">
+          {LEGAL_CONFIG.complianceDisclosure}
+        </p>
       </footer>
     </div>
   );

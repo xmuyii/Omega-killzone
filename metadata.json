@@ -1,6 +1,8 @@
 {
-  "name": "Oyeku Killzone 0",
-  "description": "Oyeku Killzone 0 — Tactical top-down solo shooter developed by Irete Labs, powered by the OSE Engine.",
+  "name": "Remix Remix Bullet Echo Tactical",
+  "description": "Top-down tactical multiplayer shooter with auto-fire cones, sound echo detection, hero archetypes, and real-time WebSocket synchronization.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

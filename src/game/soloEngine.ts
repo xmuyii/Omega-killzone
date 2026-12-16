@@ -9,23 +9,50 @@ import {
   HeroId,
   KillEvent,
   MapId,
+  MatchProgressionSummary,
   Pickup,
   PlayerState,
   SafeZoneState,
   SoundEcho,
   StreakEvent,
-  StreakType,
   TeamId,
   Turret,
   Wall,
   WeaponId,
+  WeaponJuice,
 } from '../types/game';
 import { HERO_DEFINITIONS, MAP_CONFIG, DEFAULT_PISTOL_STATS } from './constants';
 import { generateMap } from './mapData';
-import { CUSTOM_WEAPONS, SPECIAL_EFFECTS, TURRET_CONFIG } from './loadoutData';
+import {
+  CUSTOM_WEAPONS,
+  SPECIAL_EFFECTS,
+  TURRET_CONFIG,
+  cosmeticsBySlot,
+  getProgression,
+  rankForLevel,
+} from './loadoutData';
+import { BOT_NAMES_YORUBA } from './botUtils';
 import { resolveWallCollision, hasLineOfSight, angleDiff } from './raycast';
 import { resolveSectorMmoInfo } from './sectorData';
 import { selectTacticalSpawn } from './spawnUtils';
+import {
+  ScoreTracker,
+  HEADSHOT_RADIUS,
+  HEADSHOT_DAMAGE_MULT,
+  HEADSHOT_MIN_DAMAGE,
+  closestApproach,
+  firstWallHit,
+} from './combat';
+import {
+  isValidSkinId,
+  isValidTrailId,
+  defaultSkinId,
+  skinArchetypeForHero,
+  randomBotSkin,
+  type XpLine,
+} from './progression';
+
+export { BOT_NAMES_YORUBA };
 
 export interface SoloMatchSummary {
   winner: string;
@@ -40,13 +67,33 @@ export interface SoloMatchSummary {
   coinsAwarded: number;
   teamScores?: { alpha: number; bravo: number };
   durationSeconds: number;
+  xpGained?: number;
+  xpBreakdown?: XpLine[];
+  headshots?: number;
+  clutchKills?: number;
+  bestStreak?: number;
+  progression?: MatchProgressionSummary;
+}
+
+export interface EngineHitEvent {
+  x: number;
+  y: number;
+  damage: number;
+  crit?: boolean;
+  isArmor: boolean;
+  isKill: boolean;
+  incoming: boolean;
+  killStreak?: number;
+  weaponId?: WeaponId;
+  juice?: WeaponJuice;
 }
 
 export interface SoloEngineCallbacks {
   onKill?: (kill: KillEvent) => void;
   onStreak?: (streak: StreakEvent) => void;
   onAssist?: (assist: AssistEvent) => void;
-  onShot?: (heroId: HeroId, isLocal: boolean, x: number, y: number, angle: number, color: string) => void;
+  onShot?: (heroId: HeroId, isLocal: boolean, x: number, y: number, angle: number, color: string, shooterId?: string) => void;
+  onHit?: (e: EngineHitEvent) => void;
   onPlayerDamaged?: (
     x: number,
     y: number,
@@ -59,8 +106,10 @@ export interface SoloEngineCallbacks {
       killStreak?: number;
       weaponId?: WeaponId;
       isCrit?: boolean;
+      isHeadshot?: boolean;
     }
   ) => void;
+  onShieldBlock?: (x: number, y: number, victimId: string) => void;
   onExplosion?: (x: number, y: number) => void;
   onMatchEnd?: (summary: SoloMatchSummary) => void;
 }
@@ -75,30 +124,9 @@ export interface SoloMatchConfig {
   effectId?: EffectId;
   turretCount?: number;
   roomId?: string;
+  skinId?: string;
+  trailId?: string;
 }
-
-const AI_BOT_NAMES = [
-  'Viper_99',
-  'GhostSniper',
-  'Kodiak_Ops',
-  'Shadow_X',
-  'ZeroTrace',
-  'DeadShot_Pro',
-  'Havoc_Elite',
-  'CyberWolf',
-  'Talon_Actual',
-  'GrimReaper_7',
-  'SilentEcho',
-  'PulseFire',
-  'Frostbite',
-  'NovaStrike',
-  'IronClad_9',
-  'VoidRunner',
-  'ApexHunter',
-  'TitanSlayer',
-  'Phantom_Recon',
-  'RogueLeader',
-];
 
 const HERO_POOL: HeroId[] = ['sniper', 'shotgun', 'assault', 'marksman'];
 
@@ -128,11 +156,7 @@ export class SoloGameEngine {
   private matchDurationMs: number;
   private nextShootTimes: Record<string, number> = {};
   private nextBotAiTick: number = 0;
-  private damageHistory: Record<string, Record<string, { damage: number; timestamp: number }>> = {};
-  private playerKillStreaks: Record<
-    string,
-    { lifeStreak: number; multiKill: number; lastKillTime: number }
-  > = {};
+  private scoring = new ScoreTracker();
   private boostExpirations: Record<string, { speedEndsAt?: number; damageEndsAt?: number }> = {};
   private pendingExplosions: Array<{
     x: number;
@@ -142,7 +166,10 @@ export class SoloGameEngine {
     attackerId: string;
     detonateAt: number;
   }> = [];
-  private matchTotalKills: number = 0;
+  private marks: Record<string, Record<string, number>> = {};
+  private slowUntil: Record<string, number> = {};
+  private burns: Record<string, { attackerId: string; ticksLeft: number; nextTickAt: number; dmg: number }> = {};
+  private freezeUntil: number = 0;
 
   constructor(config: SoloMatchConfig, callbacks: SoloEngineCallbacks = {}) {
     this.callbacks = callbacks;
@@ -180,11 +207,13 @@ export class SoloGameEngine {
     this.players = {};
     this.botIds.clear();
     this.nextShootTimes = {};
-    this.damageHistory = {};
-    this.playerKillStreaks = {};
+    this.scoring.reset();
     this.boostExpirations = {};
     this.pendingExplosions = [];
-    this.matchTotalKills = 0;
+    this.marks = {};
+    this.slowUntil = {};
+    this.burns = {};
+    this.freezeUntil = 0;
 
     if (this.gameMode === 'br') {
       this.safeZone = {
@@ -257,15 +286,58 @@ export class SoloGameEngine {
       isUsingPistol: false,
       primaryAmmo: maxAmmo,
       maxPrimaryAmmo: maxAmmo,
+      ...this.localCosmeticFields(config, hero.id),
     };
 
     // Spawn 5 AI bots balanced across teams and separated from player & each other
     this.spawnBots(5, assignedTeam);
   }
 
+  private localCosmeticFields(
+    config: SoloMatchConfig,
+    heroId: HeroId
+  ): Pick<
+    PlayerState,
+    'skinId' | 'trailId' | 'emblemId' | 'camoId' | 'rankTier' | 'level'
+  > {
+    const prog = getProgression();
+    const arch = skinArchetypeForHero(heroId);
+    const chosenSkin = config.skinId || prog.equipped.skinId;
+    const chosenTrail = config.trailId || prog.equipped.trailId;
+    return {
+      skinId: isValidSkinId(chosenSkin, arch) ? chosenSkin : defaultSkinId(arch),
+      trailId: isValidTrailId(chosenTrail) ? chosenTrail : 'none',
+      emblemId: prog.equipped.emblemId,
+      camoId: prog.equipped.camoId,
+      rankTier: prog.rankTier,
+      level: prog.level,
+    };
+  }
+
+  private botCosmeticFields(
+    heroId: HeroId
+  ): Pick<
+    PlayerState,
+    'skinId' | 'trailId' | 'emblemId' | 'camoId' | 'rankTier' | 'level'
+  > {
+    const pick = <T,>(arr: T[]): T => arr[Math.floor(Math.random() * arr.length)];
+    const trails = cosmeticsBySlot('trail');
+    const emblems = cosmeticsBySlot('emblem');
+    const camos = cosmeticsBySlot('camo');
+    const level = 1 + Math.floor(Math.random() * 45);
+    return {
+      skinId: randomBotSkin(heroId),
+      trailId: Math.random() < 0.65 ? pick(trails)?.id || 'no_trail' : 'no_trail',
+      emblemId: pick(emblems)?.id || 'ogbe_meji',
+      camoId: pick(camos)?.id || 'plain_camo',
+      rankTier: rankForLevel(level).id,
+      level,
+    };
+  }
+
   private spawnBots(count: number, playerTeam?: TeamId) {
     const used = new Set(Object.values(this.players).map((p) => p.name.toLowerCase()));
-    const shuffled = [...AI_BOT_NAMES].sort(() => Math.random() - 0.5);
+    const shuffled = [...BOT_NAMES_YORUBA].sort(() => Math.random() - 0.5);
 
     for (let i = 0; i < count; i++) {
       const botId = `bot-${i + 1}-${Math.random().toString(36).slice(2, 6)}`;
@@ -328,6 +400,7 @@ export class SoloGameEngine {
         isInBush: false,
         speedMultiplier: 1,
         damageMultiplier: 1,
+        ...this.botCosmeticFields(hId),
       };
     }
   }
@@ -583,6 +656,7 @@ export class SoloGameEngine {
     if (this.isMatchEnded) return;
     const dt = Math.min(0.05, Math.max(0.001, rawDtSeconds));
     const now = Date.now();
+    if (now < this.freezeUntil) return;
 
     // 1. Update AI bots
     if (now >= this.nextBotAiTick) {
@@ -661,9 +735,10 @@ export class SoloGameEngine {
       }
 
       if (p.vx !== 0 || p.vy !== 0) {
+        const slowMult = (this.slowUntil[id] || 0) > now ? 0.85 : 1;
         const resolved = resolveWallCollision(
-          p.x + p.vx * dt,
-          p.y + p.vy * dt,
+          p.x + p.vx * dt * slowMult,
+          p.y + p.vy * dt * slowMult,
           MAP_CONFIG.playerRadius,
           this.walls
         );
@@ -695,6 +770,7 @@ export class SoloGameEngine {
     // 4. Combat mechanics
     this.updateAutoFire(now);
     this.updateBullets(dt);
+    this.updateBurns(now);
     this.updateTurrets(dt, now);
     this.updateGrenades(dt, now);
     this.updateSafeZone(dt, now);
@@ -903,6 +979,9 @@ export class SoloGameEngine {
       (isPistol ? DEFAULT_PISTOL_STATS.fireRange : weapon ? weapon.fireRange : hero.fireRange) *
       1.05;
 
+    const activeWeaponId = isPistol ? undefined : (weapon?.id || shooter.weaponId || 'standard');
+    const hasPierce = Boolean(!isPistol && weapon?.traits?.includes('pierce'));
+
     for (let i = 0; i < pellets; i++) {
       const bAngle = baseAngle + (Math.random() - 0.5) * spreadAngle * 2;
       this.bullets.push({
@@ -919,6 +998,9 @@ export class SoloGameEngine {
         color: bulletColor,
         effectColor: effect?.glowColor || effect?.color,
         isExplosive: hero.id === 'firefly',
+        weaponId: activeWeaponId,
+        pierceLeft: hasPierce ? 1 : 0,
+        hitIds: hasPierce ? [] : undefined,
       });
     }
 
@@ -928,90 +1010,202 @@ export class SoloGameEngine {
       shooter.x,
       shooter.y,
       baseAngle,
-      bulletColor
+      bulletColor,
+      shooter.id
     );
   }
 
   private updateBullets(dt: number) {
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
+      const px = b.x;
+      const py = b.y;
       const stepX = b.vx * dt;
       const stepY = b.vy * dt;
       b.x += stepX;
       b.y += stepY;
       b.distanceTraveled += Math.hypot(stepX, stepY);
 
+      const shooter = this.players[b.shooterId];
+      const tWall = firstWallHit(px, py, b.x, b.y, this.walls);
+      let hitT = Number.POSITIVE_INFINITY;
+      let hitTurretIdx = -1;
+      let hitPlayer: PlayerState | null = null;
+      let lateral = 0;
+
+      for (let tIdx = this.turrets.length - 1; tIdx >= 0; tIdx--) {
+        const t = this.turrets[tIdx];
+        if (t.ownerId === b.shooterId) continue;
+        if (this.gameMode === 'tdm' && shooter?.team && t.team === shooter.team) continue;
+        const c = closestApproach(px, py, b.x, b.y, t.x, t.y);
+        if (c.dist <= 26 && c.t < hitT) {
+          hitT = c.t;
+          hitTurretIdx = tIdx;
+          hitPlayer = null;
+        }
+      }
+
+      for (const pId in this.players) {
+        const p = this.players[pId];
+        if (!p.isAlive || p.id === b.shooterId) continue;
+        if (b.hitIds?.includes(p.id)) continue;
+        if (this.gameMode === 'tdm' && shooter?.team && p.team === shooter.team) continue;
+        const c = closestApproach(px, py, b.x, b.y, p.x, p.y);
+        if (c.dist <= MAP_CONFIG.playerRadius + 4 && c.t < hitT) {
+          hitT = c.t;
+          hitTurretIdx = -1;
+          hitPlayer = p;
+          lateral = c.dist;
+        }
+      }
+
+      if (tWall !== Number.POSITIVE_INFINITY && tWall <= hitT) {
+        b.x = px + stepX * tWall;
+        b.y = py + stepY * tWall;
+        if (b.isExplosive) {
+          this.detonateExplosion(b.x, b.y, 80, b.damage * 0.75, b.shooterId);
+        }
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
+      if (hitTurretIdx >= 0) {
+        b.x = px + stepX * hitT;
+        b.y = py + stepY * hitT;
+        const t = this.turrets[hitTurretIdx];
+        t.hp -= b.damage;
+        if (t.hp <= 0) {
+          this.detonateExplosion(t.x, t.y, 70, 50, b.shooterId);
+          this.turrets.splice(hitTurretIdx, 1);
+        }
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
+      if (hitPlayer) {
+        const target: PlayerState = hitPlayer;
+        const impactX = px + stepX * hitT;
+        const impactY = py + stepY * hitT;
+
+        if (target.abilityActive?.type === 'shield') {
+          const bulletAngle = Math.atan2(b.vy, b.vx);
+          const blockDiff = Math.abs(angleDiff(bulletAngle + Math.PI, target.angle));
+          if (blockDiff < Math.PI * 0.35) {
+            this.callbacks.onShieldBlock?.(impactX, impactY, target.id);
+            if (b.isExplosive) {
+              this.detonateExplosion(impactX, impactY, 80, b.damage * 0.75, b.shooterId);
+            }
+            this.bullets.splice(i, 1);
+            continue;
+          }
+        }
+
+        const isHeadshot =
+          !b.id.startsWith('tb-') &&
+          b.damage >= HEADSHOT_MIN_DAMAGE &&
+          lateral <= HEADSHOT_RADIUS;
+        if (isHeadshot) {
+          this.scoring.recordHeadshot(b.shooterId);
+        }
+
+        this.applyBulletHit(target, b, isHeadshot);
+        if ((b.pierceLeft || 0) > 0) {
+          b.pierceLeft = (b.pierceLeft || 0) - 1;
+          b.hitIds = [...(b.hitIds || []), target.id];
+          b.damage *= 0.8;
+        } else {
+          if (b.isExplosive) {
+            this.detonateExplosion(impactX, impactY, 80, b.damage * 0.75, b.shooterId);
+          }
+          this.bullets.splice(i, 1);
+          continue;
+        }
+      }
+
       if (b.distanceTraveled >= b.maxDistance) {
         if (b.isExplosive) {
           this.detonateExplosion(b.x, b.y, 80, b.damage * 0.75, b.shooterId);
         }
         this.bullets.splice(i, 1);
+      }
+    }
+  }
+
+  private applyBulletHit(victim: PlayerState, b: Bullet, isCrit: boolean) {
+    const now = Date.now();
+    const weapon = b.weaponId && CUSTOM_WEAPONS[b.weaponId] ? CUSTOM_WEAPONS[b.weaponId] : null;
+    const traits = weapon?.traits || [];
+
+    let rawDmg = b.damage * (isCrit ? HEADSHOT_DAMAGE_MULT : 1);
+    if ((this.marks[victim.id]?.[b.shooterId] || 0) > now) {
+      rawDmg *= 1.12;
+    }
+    if (traits.includes('marked_prey')) {
+      if (!this.marks[victim.id]) this.marks[victim.id] = {};
+      this.marks[victim.id][b.shooterId] = now + 3000;
+    }
+
+    const dealt = this.damagePlayer(victim, rawDmg, b.shooterId, {
+      weaponId: b.weaponId,
+      armorMelt: traits.includes('armor_melt'),
+      crit: isCrit,
+    });
+
+    if (traits.includes('suppress') && victim.isAlive) {
+      this.slowUntil[victim.id] = now + 1500;
+    }
+
+    if (traits.includes('life_siphon') && dealt > 0) {
+      const shooter = this.players[b.shooterId];
+      if (shooter && shooter.isAlive) {
+        shooter.hp = Math.min(shooter.maxHp, shooter.hp + Math.round(dealt * 0.08));
+      }
+    }
+
+    if (traits.includes('thermite_burn') && victim.isAlive) {
+      this.burns[victim.id] = {
+        attackerId: b.shooterId,
+        ticksLeft: 4,
+        nextTickAt: now + 500,
+        dmg: 12,
+      };
+    }
+
+    if (traits.includes('chain_arc') && dealt > 0) {
+      const shooter = this.players[b.shooterId];
+      let nearest: PlayerState | null = null;
+      let nearestDist = 140;
+      for (const otherId in this.players) {
+        const other = this.players[otherId];
+        if (!other.isAlive || other.id === victim.id || other.id === b.shooterId) continue;
+        if (this.gameMode === 'tdm' && shooter?.team && other.team === shooter.team) continue;
+        const d = Math.hypot(other.x - victim.x, other.y - victim.y);
+        if (d <= nearestDist) {
+          nearestDist = d;
+          nearest = other;
+        }
+      }
+      if (nearest) {
+        this.damagePlayer(nearest, dealt * 0.3, b.shooterId, { weaponId: b.weaponId });
+      }
+    }
+  }
+
+  private updateBurns(now: number) {
+    for (const vId in this.burns) {
+      const burn = this.burns[vId];
+      const victim = this.players[vId];
+      if (!victim || !victim.isAlive || burn.ticksLeft <= 0) {
+        delete this.burns[vId];
         continue;
       }
-
-      let hitWall = false;
-      for (const w of this.walls) {
-        if (b.x >= w.x && b.x <= w.x + w.width && b.y >= w.y && b.y <= w.y + w.height) {
-          hitWall = true;
-          break;
+      if (now >= burn.nextTickAt) {
+        burn.ticksLeft -= 1;
+        burn.nextTickAt = now + 500;
+        this.damagePlayer(victim, burn.dmg, burn.attackerId);
+        if (burn.ticksLeft <= 0 || !victim.isAlive) {
+          delete this.burns[vId];
         }
-      }
-      if (hitWall) {
-        if (b.isExplosive) {
-          this.detonateExplosion(b.x, b.y, 80, b.damage * 0.75, b.shooterId);
-        }
-        this.bullets.splice(i, 1);
-        continue;
-      }
-
-      let hitTarget = false;
-      for (let tIdx = this.turrets.length - 1; tIdx >= 0; tIdx--) {
-        const t = this.turrets[tIdx];
-        if (t.ownerId === b.shooterId) continue;
-        const shooter = this.players[b.shooterId];
-        if (this.gameMode === 'tdm' && shooter?.team && t.team === shooter.team) continue;
-        if (Math.hypot(t.x - b.x, t.y - b.y) <= 26) {
-          hitTarget = true;
-          t.hp -= b.damage;
-          if (t.hp <= 0) {
-            this.detonateExplosion(t.x, t.y, 70, 50, b.shooterId);
-            this.turrets.splice(tIdx, 1);
-          }
-          break;
-        }
-      }
-      if (hitTarget) {
-        this.bullets.splice(i, 1);
-        continue;
-      }
-
-      let hitPlayer = false;
-      for (const pId in this.players) {
-        const p = this.players[pId];
-        if (!p.isAlive || p.id === b.shooterId) continue;
-        const shooter = this.players[b.shooterId];
-        if (this.gameMode === 'tdm' && shooter?.team && p.team === shooter.team) continue;
-
-        if (Math.hypot(p.x - b.x, p.y - b.y) <= MAP_CONFIG.playerRadius + 4) {
-          if (p.abilityActive?.type === 'shield') {
-            const bulletAngle = Math.atan2(b.vy, b.vx);
-            const blockDiff = Math.abs(angleDiff(bulletAngle + Math.PI, p.angle));
-            if (blockDiff < Math.PI * 0.35) {
-              hitPlayer = true;
-              break;
-            }
-          }
-          hitPlayer = true;
-          this.damagePlayer(p, b.damage, b.shooterId);
-          break;
-        }
-      }
-
-      if (hitPlayer) {
-        if (b.isExplosive) {
-          this.detonateExplosion(b.x, b.y, 80, b.damage * 0.75, b.shooterId);
-        }
-        this.bullets.splice(i, 1);
       }
     }
   }
@@ -1055,49 +1249,75 @@ export class SoloGameEngine {
     }
   }
 
-  private damagePlayer(victim: PlayerState, rawDamage: number, attackerId: string) {
-    if (!victim.isAlive || victim.id === attackerId) return;
+  private damagePlayer(
+    victim: PlayerState,
+    rawDamage: number,
+    attackerId: string,
+    opts?: { weaponId?: WeaponId; armorMelt?: boolean; crit?: boolean }
+  ): number {
+    if (!victim.isAlive || victim.id === attackerId) return 0;
     const attacker = this.players[attackerId];
-    if (this.gameMode === 'tdm' && attacker?.team && victim.team === attacker.team) return;
+    if (this.gameMode === 'tdm' && attacker?.team && victim.team === attacker.team) return 0;
 
     const hadArmor = victim.armor > 0;
     let damage = Math.round(rawDamage);
+    let absorbed = 0;
     if (victim.armor > 0) {
-      const absorbed = Math.min(victim.armor, Math.round(damage * 0.6));
+      const armorDamageTarget = Math.round(damage * (opts?.armorMelt ? 0.75 : 0.6));
+      absorbed = Math.min(victim.armor, armorDamageTarget);
       victim.armor -= absorbed;
-      damage -= absorbed;
+      damage = Math.max(0, damage - Math.min(absorbed, Math.round(damage * 0.6)));
     }
 
     victim.hp -= damage;
 
     const willKill = victim.hp <= 0;
-    const prevStreak = attacker ? (this.playerKillStreaks[attacker.id]?.lifeStreak ?? 0) : 0;
+    const prevStreak = attacker ? attacker.killStreak ?? 0 : 0;
 
     if (victim.id === this.localPlayerId || attackerId === this.localPlayerId) {
+      const wId = opts?.weaponId || attacker?.weaponId;
+      const wJuice = wId && CUSTOM_WEAPONS[wId] ? CUSTOM_WEAPONS[wId].juice : undefined;
+      if (attackerId === this.localPlayerId && wJuice?.hitStopMs) {
+        this.freezeUntil = Math.max(
+          this.freezeUntil,
+          Date.now() + wJuice.hitStopMs * (willKill ? 1.5 : 1)
+        );
+      }
+      this.callbacks.onHit?.({
+        x: victim.x,
+        y: victim.y,
+        damage: Math.max(1, damage),
+        crit: opts?.crit,
+        isArmor: hadArmor,
+        isKill: willKill,
+        incoming: victim.id === this.localPlayerId,
+        killStreak: willKill ? prevStreak + 1 : prevStreak,
+        weaponId: wId,
+        juice: wJuice,
+      });
       this.callbacks.onPlayerDamaged?.(victim.x, victim.y, Math.max(1, damage), hadArmor, {
         shooterId: attackerId,
         victimId: victim.id,
         isKill: willKill,
         killStreak: willKill ? prevStreak + 1 : prevStreak,
-        weaponId: attacker?.weaponId,
+        weaponId: wId,
+        isCrit: opts?.crit,
+        isHeadshot: Boolean(opts?.crit),
       });
     }
 
+    const totalApplied = Math.max(1, damage + absorbed);
     if (attacker) {
-      if (!this.damageHistory[victim.id]) this.damageHistory[victim.id] = {};
-      const prev = this.damageHistory[victim.id][attackerId] || { damage: 0, timestamp: Date.now() };
-      this.damageHistory[victim.id][attackerId] = {
-        damage: prev.damage + damage,
-        timestamp: Date.now(),
-      };
+      this.scoring.recordDamage(victim.id, attackerId, totalApplied, Date.now());
     }
 
     if (victim.hp <= 0) {
-      this.handleElimination(victim, attacker);
+      this.handleElimination(victim, attacker, Boolean(opts?.crit));
     }
+    return totalApplied;
   }
 
-  private handleElimination(victim: PlayerState, attacker?: PlayerState) {
+  private handleElimination(victim: PlayerState, attacker?: PlayerState, isHeadshot: boolean = false) {
     const now = Date.now();
     victim.hp = 0;
     victim.isAlive = false;
@@ -1113,176 +1333,41 @@ export class SoloGameEngine {
       victim.respawnAt = now + 3500;
     }
 
-    let isFirstBlood = false;
-    let isShutdown = false;
-    let currentKillStreak = 0;
-    let currentMultiKill = 0;
+    const result = this.scoring.resolveElimination(victim, attacker, this.players, {
+      now,
+      isHeadshot,
+      gameMode: this.gameMode,
+    });
 
     if (attacker) {
-      attacker.kills += 1;
-      attacker.score += 25;
+      attacker.killStreak = result.meta.killStreak;
+      attacker.multiKillCount = result.meta.multiKill;
       if (this.gameMode === 'tdm' && attacker.team) {
         this.teamScores[attacker.team] = (this.teamScores[attacker.team] || 0) + 10;
       }
-
-      this.matchTotalKills += 1;
-      isFirstBlood = this.matchTotalKills === 1;
-
-      if (!this.playerKillStreaks[attacker.id]) {
-        this.playerKillStreaks[attacker.id] = { lifeStreak: 0, multiKill: 0, lastKillTime: 0 };
-      }
-      const streak = this.playerKillStreaks[attacker.id];
-      streak.lifeStreak += 1;
-      currentKillStreak = streak.lifeStreak;
-
-      if (now - streak.lastKillTime <= 5000 && streak.multiKill > 0) {
-        streak.multiKill += 1;
-      } else {
-        streak.multiKill = 1;
-      }
-      streak.lastKillTime = now;
-      currentMultiKill = streak.multiKill;
-
-      attacker.killStreak = streak.lifeStreak;
-      attacker.multiKillCount = streak.multiKill;
-
-      if (isFirstBlood) {
-        attacker.score += 50;
-        this.callbacks.onStreak?.({
-          id: `streak-${now}-fb`,
-          killerId: attacker.id,
-          killerName: attacker.name,
-          killerTeam: attacker.team,
-          victimName: victim.name,
-          streakType: 'first_blood',
-          title: 'FIRST BLOOD!',
-          subtitle: `${attacker.name} claimed the opening elimination!`,
-          count: 1,
-          bonusPoints: 50,
-          isMultiKill: false,
-          isLifeStreak: false,
-          isShutdown: false,
-          timestamp: now,
-        });
-      }
-
-      if (streak.multiKill >= 2) {
-        const sType: StreakType =
-          streak.multiKill >= 5
-            ? 'mega_kill'
-            : streak.multiKill === 4
-            ? 'quad_kill'
-            : streak.multiKill === 3
-            ? 'triple_kill'
-            : 'double_kill';
-        const bonus = streak.multiKill >= 5 ? 250 : streak.multiKill === 4 ? 150 : streak.multiKill === 3 ? 100 : 50;
-        const title =
-          sType === 'mega_kill'
-            ? 'MEGA KILL!'
-            : sType === 'quad_kill'
-            ? 'QUADRA KILL!'
-            : sType === 'triple_kill'
-            ? 'TRIPLE KILL!'
-            : 'DOUBLE KILL!';
-        attacker.score += bonus;
-        this.callbacks.onStreak?.({
-          id: `streak-${now}-mk-${streak.multiKill}`,
-          killerId: attacker.id,
-          killerName: attacker.name,
-          killerTeam: attacker.team,
-          victimName: victim.name,
-          streakType: sType,
-          title,
-          subtitle: `${streak.multiKill} rapid eliminations!`,
-          count: streak.multiKill,
-          bonusPoints: bonus,
-          isMultiKill: true,
-          isLifeStreak: false,
-          isShutdown: false,
-          timestamp: now,
-        });
-      }
-
-      if ([3, 5, 7, 10].includes(streak.lifeStreak)) {
-        const mapStreak: Record<number, { type: StreakType; title: string; bonus: number }> = {
-          3: { type: 'killing_spree', title: 'KILLING SPREE!', bonus: 75 },
-          5: { type: 'rampage', title: 'RAMPAGE!', bonus: 150 },
-          7: { type: 'dominating', title: 'DOMINATING!', bonus: 200 },
-          10: { type: 'unstoppable', title: 'UNSTOPPABLE!', bonus: 300 },
-        };
-        const meta = mapStreak[streak.lifeStreak];
-        attacker.score += meta.bonus;
-        this.callbacks.onStreak?.({
-          id: `streak-${now}-ls-${streak.lifeStreak}`,
-          killerId: attacker.id,
-          killerName: attacker.name,
-          killerTeam: attacker.team,
-          victimName: victim.name,
-          streakType: meta.type,
-          title: meta.title,
-          subtitle: `${streak.lifeStreak} unbroken eliminations!`,
-          count: streak.lifeStreak,
-          bonusPoints: meta.bonus,
-          isMultiKill: false,
-          isLifeStreak: true,
-          isShutdown: false,
-          timestamp: now,
-        });
-      }
     }
 
-    const victimStreak = this.playerKillStreaks[victim.id];
-    if (victimStreak && victimStreak.lifeStreak >= 3 && attacker) {
-      isShutdown = true;
-      attacker.score += 100;
-      this.callbacks.onStreak?.({
-        id: `streak-${now}-sd`,
-        killerId: attacker.id,
-        killerName: attacker.name,
-        killerTeam: attacker.team,
-        victimName: victim.name,
-        streakType: 'shutdown',
-        title: 'SHUTDOWN!',
-        subtitle: `Ended ${victim.name}'s ${victimStreak.lifeStreak}-kill streak!`,
-        count: victimStreak.lifeStreak,
-        bonusPoints: 100,
-        isMultiKill: false,
-        isLifeStreak: false,
-        isShutdown: true,
-        timestamp: now,
-      });
-    }
+    delete this.marks[victim.id];
+    delete this.slowUntil[victim.id];
+    delete this.burns[victim.id];
 
-    if (victimStreak) {
-      victimStreak.lifeStreak = 0;
-      victimStreak.multiKill = 0;
-    }
     victim.killStreak = 0;
     victim.multiKillCount = 0;
 
-    // Assists
-    const history = this.damageHistory[victim.id] || {};
-    for (const aId in history) {
-      if (attacker && aId !== attacker.id && now - history[aId].timestamp < 9000 && history[aId].damage >= 25) {
-        const assister = this.players[aId];
-        if (assister) {
-          assister.assists = (assister.assists || 0) + 1;
-          assister.score += 10;
-          if (this.gameMode === 'tdm' && assister.team) {
-            this.teamScores[assister.team] = (this.teamScores[assister.team] || 0) + 5;
-          }
-          this.callbacks.onAssist?.({
-            assisterId: assister.id,
-            assisterName: assister.name,
-            assisterTeam: assister.team,
-            victimName: victim.name,
-            points: 10,
-            timestamp: now,
-          });
-        }
+    for (const a of result.assists) {
+      const assister = this.players[a.assisterId];
+      if (assister) {
+        assister.assists = (assister.assists || 0) + 1;
       }
+      if (this.gameMode === 'tdm' && a.assisterTeam) {
+        this.teamScores[a.assisterTeam] = (this.teamScores[a.assisterTeam] || 0) + 5;
+      }
+      this.callbacks.onAssist?.(a);
     }
-    delete this.damageHistory[victim.id];
+
+    for (const s of result.streaks) {
+      this.callbacks.onStreak?.(s);
+    }
 
     const killerHeroDef = attacker ? HERO_DEFINITIONS[attacker.heroId] : null;
     const killEvent: KillEvent = {
@@ -1300,9 +1385,13 @@ export class SoloGameEngine {
       victimName: victim.name,
       victimHero: victim.heroId,
       victimTeam: victim.team,
-      killStreak: currentKillStreak,
-      multiKill: currentMultiKill,
-      isShutdown,
+      killStreak: result.meta.killStreak,
+      multiKill: result.meta.multiKill,
+      isShutdown: result.meta.isShutdown,
+      isHeadshot: result.meta.isHeadshot,
+      isClutch: result.meta.isClutch,
+      scoreAwarded: result.meta.scoreAwarded,
+      xpAwarded: result.meta.xpAwarded,
       timestamp: now,
     };
 
@@ -1572,6 +1661,16 @@ export class SoloGameEngine {
     const deaths = local?.deaths || 0;
     const score = local?.score || 0;
     const coinsAwarded = kills * 12 + assists * 6 + (isVictory ? 80 : 30);
+    const durationSeconds = Math.max(1, Math.round((Date.now() - this.matchStartedAt) / 1000));
+    const xp = local
+      ? this.scoring.computeXp(local, {
+          isVictory: Boolean(isVictory),
+          placement: local.brPlacement,
+          gameMode: this.gameMode,
+          durationSeconds,
+        })
+      : { total: 0, lines: [] };
+    const stats = local ? this.scoring.getStats(local.id) : undefined;
 
     this.callbacks.onMatchEnd?.({
       winner: winnerName,
@@ -1585,7 +1684,12 @@ export class SoloGameEngine {
       placement: local?.brPlacement,
       coinsAwarded,
       teamScores: this.gameMode === 'tdm' ? { ...this.teamScores } : undefined,
-      durationSeconds: Math.max(1, Math.round((Date.now() - this.matchStartedAt) / 1000)),
+      durationSeconds,
+      xpGained: xp.total,
+      xpBreakdown: xp.lines,
+      headshots: stats?.headshotKills ?? 0,
+      clutchKills: stats?.clutchKills ?? 0,
+      bestStreak: stats?.bestStreak ?? 0,
     });
   }
 

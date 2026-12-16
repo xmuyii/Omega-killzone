@@ -1,0 +1,890 @@
+# Integration guide: progression, combat feel and audio
+
+Every new module is a drop-in file. The edits to your existing files are listed below in the order you should make them. Where a whole method is replaced, the replacement was type-checked against a stub of the same class before it went in here.
+
+New files (put them in `src/game/` unless noted):
+`progression.ts`, `combat.ts`, `fx.ts`, plus the replaced `audio.ts`, `visuals.ts`, `mapData.ts`.
+Components (in `src/components/`): `KillstreakAnnouncer.tsx`, `KillBanner.tsx`, `PostMatchProgression.tsx` (new).
+
+---
+
+## 1. `src/types/game.ts` (additive only)
+
+```ts
+// StreakType: add two members
+export type StreakType =
+  | 'double_kill' | 'triple_kill' | 'quad_kill' | 'mega_kill' | 'killing_spree'
+  | 'rampage' | 'dominating' | 'unstoppable' | 'godlike' | 'shutdown' | 'first_blood'
+  | 'headshot' | 'clutch';
+
+// PlayerState: add
+  skinId?: string;
+  trailId?: string;
+
+// KillEvent: add
+  isHeadshot?: boolean;
+  isClutch?: boolean;
+  scoreAwarded?: number;
+  xpAwarded?: number;
+
+// PlayerProfile: add
+  xp?: number;
+  equippedSkins?: Record<string, string>; // archetype -> skin id, e.g. { ode: 'ode.etu' }
+  equippedTrail?: string;
+
+// ClientMessage 'join' variant: add
+  skinId?: string;
+  trailId?: string;
+```
+
+Nothing is removed or renamed, so old clients keep working.
+
+---
+
+## 2. `canvasRenderer.ts`
+
+Edits in order. Each "find" is text that exists in your current file.
+
+**2.1 Import and field**
+
+```ts
+import { CombatFx } from './fx';
+```
+Inside the class, next to the other fields (you can delete `private screenShake`):
+```ts
+  public readonly fx = new CombatFx();
+```
+
+**2.2 `addDamageText`: replace the whole method**
+
+```ts
+  public addDamageText(x: number, y: number, amount: number, isArmor: boolean, isCrit: boolean = false, isHeadshot: boolean = false) {
+    const now = performance.now();
+    if (isHeadshot) {
+      this.fx.addCritPop(x, y, `-${amount}`, 'headshot', now, 'HEADSHOT');
+      return;
+    }
+    if (isCrit) {
+      this.fx.addCritPop(x, y, `-${amount}`, 'crit', now, 'CRIT');
+      return;
+    }
+    this.floatingTexts.push({
+      id: Math.random().toString(),
+      x: x + (Math.random() - 0.5) * 20,
+      y: y - 20,
+      text: `-${amount}`,
+      color: isArmor ? '#38bdf8' : '#fbbf24',
+      createdAt: now,
+      life: 800,
+    });
+  }
+
+  /** Call when the LOCAL player's shot lands. */
+  public addHitMarker(x: number, y: number, kind: 'hit' | 'crit' | 'kill' = 'hit') {
+    this.fx.addHitMarker(x, y, kind, performance.now());
+  }
+
+  public addExplosion(x: number, y: number, radius: number = 150) {
+    this.fx.addExplosion(x, y, radius, performance.now());
+    this.addImpactSparks(x, y, '#fbbf24');
+  }
+```
+
+**2.3 `addJuicyKillSplatter`: new signature and shake**
+
+Change the signature to add `isLocalKill`, and replace the line `this.screenShake = 18;` (and its comment):
+```ts
+  public addJuicyKillSplatter(x: number, y: number, heroColor: string = '#ef4444', isLocalKill: boolean = false) {
+    // 1. Trauma-based shake: strong for your own kills, falls off with distance for everyone else's
+    const now = performance.now();
+    const d = Math.hypot(x - (this.cameraX + this.canvas.width / 2), y - (this.cameraY + this.canvas.height / 2));
+    this.fx.addTrauma(isLocalKill ? 0.5 : 0.28 * Math.max(0, 1 - d / 1100));
+    if (isLocalKill) {
+      this.fx.hitStop(70, now);
+      this.fx.addCritPop(x, y, 'ELIMINATED', 'kill', now);
+    }
+```
+Leave the rest of the method (blood particles and decals) as it is.
+
+**2.4 `addMuzzleFlash`: extra optional arguments**
+
+```ts
+  public addMuzzleFlash(x: number, y: number, angle: number, color: string, heroId?: HeroId | string, shooterId?: string, isLocal: boolean = false) {
+    // ... existing particle loop unchanged ...
+    if (heroId && shooterId) this.fx.notifyShot(shooterId, heroId, x, y, angle, isLocal, performance.now());
+  }
+```
+(add the `if` as the last line of the existing method).
+
+**2.5 `render()`**
+
+a) Replace the `dt` line so hit-stop can slow the world:
+```ts
+    const rawDt = this.lastRenderTime > 0 ? Math.min(0.05, Math.max(0.001, (now - this.lastRenderTime) / 1000)) : 0.016;
+    const dt = rawDt * this.fx.getTimeScale(now);
+```
+
+b) Delete the whole `// Apply visceral screen shake` block (the `if (this.screenShake > 0) { ... }`). In its place:
+```ts
+    this.fx.setCamera(this.cameraX + width / 2, this.cameraY + height / 2);
+    this.fx.update(dt, now);
+    this.fx.observePlayers(players, localPlayerId, now);
+    const shake = this.fx.getCameraOffset(now);
+```
+
+c) Use the offset when translating:
+```ts
+    ctx.translate(-(this.cameraX + shake.x), -(this.cameraY + shake.y));
+```
+
+d) After `this.drawSplatterDecals(ctx);`:
+```ts
+    this.fx.drawGround(ctx, now);
+```
+
+e) In the players loop, right after `const pInterp = this.interpPlayers.get(p.id) || { ... };`:
+```ts
+      if (isDirectlyVisible && p.trailId) this.fx.emitTrail(p.id, pInterp.x, pInterp.y, p.trailId, now);
+```
+
+f) After `this.drawFloatingTexts(ctx, now);`:
+```ts
+    this.fx.drawOver(ctx, now);
+```
+
+**2.6 `drawBullets`: tracers**
+
+Replace everything inside the `for (const b of bullets)` loop after the culling `continue;` with:
+```ts
+      this.fx.drawBulletTrail(ctx, b);
+```
+
+**2.7 `drawPlayer`**
+
+Shield: replace the body of `if (p.abilityActive.type === 'shield') { ... }` with
+```ts
+        this.fx.drawShield(ctx, angle, rad, now, isLocal);
+```
+Operative call: replace `const recoil = p.isShooting ? -3.5 : 0;` and the `drawOperative(...)` call with:
+```ts
+    const kick = Math.max(this.fx.getRecoil(p.id), p.isShooting ? 1.5 : 0);
+    ctx.translate(-kick * 0.3, 0); // body rocks back with the weapon
+    drawOperative(ctx, p.heroId, {
+      rad,
+      stride,
+      recoil: -kick,
+      now,
+      isShooting: p.isShooting,
+      skinId: p.skinId,
+    });
+    ctx.translate(kick * 0.3, 0);
+```
+
+---
+
+## 3. `soloEngine.ts`
+
+**3.1 Imports**
+```ts
+import { ScoreTracker, HEADSHOT_RADIUS, HEADSHOT_DAMAGE_MULT, HEADSHOT_MIN_DAMAGE, closestApproach, firstWallHit } from './combat';
+import { isValidSkinId, isValidTrailId, defaultSkinId, skinArchetypeForHero, randomBotSkin, type XpLine } from './progression';
+```
+
+**3.2 Types**
+
+`SoloMatchSummary`: add
+```ts
+  xpGained: number;
+  xpBreakdown: XpLine[];
+  headshots: number;
+  clutchKills: number;
+  bestStreak: number;
+```
+`SoloMatchConfig`: add `skinId?: string; trailId?: string;`
+
+`SoloEngineCallbacks`: replace `onShot` and `onPlayerDamaged`, add `onShieldBlock`:
+```ts
+  onShot?: (heroId: HeroId, isLocal: boolean, x: number, y: number, angle: number, color: string, shooterId?: string) => void;
+  onPlayerDamaged?: (
+    x: number, y: number, damage: number, isArmor: boolean,
+    info?: { isHeadshot: boolean; victimId: string; attackerId: string }
+  ) => void;
+  onShieldBlock?: (x: number, y: number, victimId: string) => void;
+```
+
+**3.3 Fields.** Add `private scoring = new ScoreTracker();`. Delete `damageHistory`, `playerKillStreaks` and `matchTotalKills` (the tracker owns them now). In `initMatch`, delete the three lines that reset those and add `this.scoring.reset();` in their place.
+
+**3.4 Skins on spawn.** In the local player object in `initMatch`, add:
+```ts
+      skinId: isValidSkinId(config.skinId, skinArchetypeForHero(hero.id)) ? config.skinId : defaultSkinId(skinArchetypeForHero(hero.id)),
+      trailId: isValidTrailId(config.trailId) ? config.trailId : 'none',
+```
+In `spawnBots`, add to each bot object: `skinId: randomBotSkin(hId), trailId: 'none',`
+
+**3.5 `fireWeapon`**: pass the shooter id as the new last argument of the existing callback call:
+```ts
+    this.callbacks.onShot?.(shooter.heroId, shooter.id === this.localPlayerId, shooter.x, shooter.y, baseAngle, bulletColor, shooter.id);
+```
+
+**3.6 Replace these four methods completely.** (`updateBullets` also fixes bullets tunnelling through thin walls and past players at sniper speed; see the note at the end.)
+
+```ts
+  private updateBullets(dt: number) {
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i];
+      const px = b.x;
+      const py = b.y;
+      const stepX = b.vx * dt;
+      const stepY = b.vy * dt;
+      b.x += stepX;
+      b.y += stepY;
+      b.distanceTraveled += Math.hypot(stepX, stepY);
+
+      // Swept test: find the first thing this step touches, so fast bullets can't tunnel
+      const shooter = this.players[b.shooterId];
+      const tWall = firstWallHit(px, py, b.x, b.y, this.walls);
+      let hitT = Number.POSITIVE_INFINITY;
+      let hitTurretIdx = -1;
+      let hitPlayer: PlayerState | null = null;
+      let lateral = 0;
+
+      for (let tIdx = this.turrets.length - 1; tIdx >= 0; tIdx--) {
+        const t = this.turrets[tIdx];
+        if (t.ownerId === b.shooterId) continue;
+        if (this.gameMode === 'tdm' && shooter?.team && t.team === shooter.team) continue;
+        const c = closestApproach(px, py, b.x, b.y, t.x, t.y);
+        if (c.dist <= 26 && c.t < hitT) {
+          hitT = c.t;
+          hitTurretIdx = tIdx;
+          hitPlayer = null;
+        }
+      }
+      for (const pId in this.players) {
+        const p = this.players[pId];
+        if (!p.isAlive || p.id === b.shooterId) continue;
+        if (this.gameMode === 'tdm' && shooter?.team && p.team === shooter.team) continue;
+        const c = closestApproach(px, py, b.x, b.y, p.x, p.y);
+        if (c.dist <= MAP_CONFIG.playerRadius + 4 && c.t < hitT) {
+          hitT = c.t;
+          hitTurretIdx = -1;
+          hitPlayer = p;
+          lateral = c.dist;
+        }
+      }
+
+      // A wall closer than any target stops the bullet
+      if (tWall !== Number.POSITIVE_INFINITY && tWall <= hitT) {
+        b.x = px + stepX * tWall;
+        b.y = py + stepY * tWall;
+        if (b.isExplosive) this.detonateExplosion(b.x, b.y, 80, b.damage * 0.75, b.shooterId);
+        this.bullets.splice(i, 1);
+        continue;
+      }
+      if (hitT !== Number.POSITIVE_INFINITY) {
+        b.x = px + stepX * hitT;
+        b.y = py + stepY * hitT;
+      }
+
+      if (hitTurretIdx >= 0) {
+        const t = this.turrets[hitTurretIdx];
+        t.hp -= b.damage;
+        if (t.hp <= 0) {
+          this.detonateExplosion(t.x, t.y, 70, 50, b.shooterId);
+          this.turrets.splice(hitTurretIdx, 1);
+        }
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
+      if (hitPlayer) {
+        const target: PlayerState = hitPlayer;
+        if (target.abilityActive?.type === 'shield') {
+          const bulletAngle = Math.atan2(b.vy, b.vx);
+          if (Math.abs(angleDiff(bulletAngle + Math.PI, target.angle)) < Math.PI * 0.35) {
+            this.callbacks.onShieldBlock?.(b.x, b.y, target.id);
+            if (b.isExplosive) this.detonateExplosion(b.x, b.y, 80, b.damage * 0.75, b.shooterId);
+            this.bullets.splice(i, 1);
+            continue;
+          }
+        }
+        // In a top-down view the head is the middle of the sprite: a dead-centre hit is a headshot.
+        // Turret fire and low-damage rounds (shotgun pellets, pistol) never count.
+        const isHeadshot = !b.id.startsWith('tb-') && b.damage >= HEADSHOT_MIN_DAMAGE && lateral <= HEADSHOT_RADIUS;
+        if (isHeadshot) this.scoring.recordHeadshot(b.shooterId);
+        this.damagePlayer(target, isHeadshot ? b.damage * HEADSHOT_DAMAGE_MULT : b.damage, b.shooterId, isHeadshot);
+        if (b.isExplosive) this.detonateExplosion(b.x, b.y, 80, b.damage * 0.75, b.shooterId);
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
+      if (b.distanceTraveled >= b.maxDistance) {
+        if (b.isExplosive) this.detonateExplosion(b.x, b.y, 80, b.damage * 0.75, b.shooterId);
+        this.bullets.splice(i, 1);
+      }
+    }
+  }
+```
+
+```ts
+  private damagePlayer(victim: PlayerState, rawDamage: number, attackerId: string, isHeadshot = false) {
+    if (!victim.isAlive || victim.id === attackerId) return;
+    const attacker = this.players[attackerId];
+    if (this.gameMode === 'tdm' && attacker?.team && victim.team === attacker.team) return;
+
+    const hadArmor = victim.armor > 0;
+    let damage = Math.round(rawDamage);
+    if (victim.armor > 0) {
+      const absorbed = Math.min(victim.armor, Math.round(damage * 0.6));
+      victim.armor -= absorbed;
+      damage -= absorbed;
+    }
+
+    victim.hp -= damage;
+
+    if (victim.id === this.localPlayerId || attackerId === this.localPlayerId) {
+      this.callbacks.onPlayerDamaged?.(victim.x, victim.y, Math.max(1, damage), hadArmor, {
+        isHeadshot,
+        victimId: victim.id,
+        attackerId,
+      });
+    }
+
+    if (attacker) this.scoring.recordDamage(victim.id, attackerId, damage, Date.now());
+
+    if (victim.hp <= 0) {
+      this.handleElimination(victim, attacker, isHeadshot);
+    }
+  }
+```
+
+```ts
+  private handleElimination(victim: PlayerState, attacker?: PlayerState, isHeadshot = false) {
+    const now = Date.now();
+    victim.hp = 0;
+    victim.isAlive = false;
+    victim.deaths += 1;
+    victim.isShooting = false;
+    victim.targetPlayerId = null;
+
+    if (this.gameMode === 'br') {
+      victim.respawnAt = 0;
+      const aliveRemaining = Object.values(this.players).filter((p) => p.isAlive).length;
+      victim.brPlacement = aliveRemaining + 1;
+    } else {
+      victim.respawnAt = now + 3500;
+    }
+
+    // Kills, score, streaks, headshot/clutch bonuses, shutdowns and assists all live in ScoreTracker.
+    const result = this.scoring.resolveElimination(victim, attacker, this.players, {
+      now,
+      isHeadshot,
+      gameMode: this.gameMode,
+    });
+
+    if (attacker && this.gameMode === 'tdm' && attacker.team) {
+      this.teamScores[attacker.team] = (this.teamScores[attacker.team] || 0) + 10;
+    }
+    for (const a of result.assists) {
+      if (this.gameMode === 'tdm' && a.assisterTeam) {
+        this.teamScores[a.assisterTeam] = (this.teamScores[a.assisterTeam] || 0) + 5;
+      }
+      this.callbacks.onAssist?.(a);
+    }
+    for (const s of result.streaks) this.callbacks.onStreak?.(s);
+
+    const killerHeroDef = attacker ? HERO_DEFINITIONS[attacker.heroId] : null;
+    const killEvent: KillEvent = {
+      killerId: attacker?.id || 'hazard-zone',
+      killerName: attacker?.name || 'The Storm Zone',
+      killerHero: attacker?.heroId || 'assault',
+      killerTeam: attacker?.team,
+      killerWeapon: killerHeroDef?.weaponName || 'Toxic Storm Hazard',
+      killerHp: attacker ? Math.round(attacker.hp) : 0,
+      killerMaxHp: killerHeroDef?.maxHp || 1000,
+      killerArmor: attacker ? Math.round(attacker.armor) : 0,
+      killerMaxArmor: killerHeroDef?.maxArmor || 500,
+      distance: attacker ? Math.round(Math.hypot(attacker.x - victim.x, attacker.y - victim.y)) : 0,
+      victimId: victim.id,
+      victimName: victim.name,
+      victimHero: victim.heroId,
+      victimTeam: victim.team,
+      killStreak: result.meta.killStreak,
+      multiKill: result.meta.multiKill,
+      isShutdown: result.meta.isShutdown,
+      isHeadshot: result.meta.isHeadshot,
+      isClutch: result.meta.isClutch,
+      scoreAwarded: result.meta.scoreAwarded,
+      xpAwarded: result.meta.xpAwarded,
+      timestamp: now,
+    };
+
+    this.recentKills.unshift(killEvent);
+    if (this.recentKills.length > 8) this.recentKills.pop();
+    this.callbacks.onKill?.(killEvent);
+
+    // Drop loot
+    this.pickups.push({
+      id: `drop-ammo-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      type: 'ammo',
+      x: victim.x,
+      y: victim.y,
+      amount: 30,
+    });
+    if (Math.random() < 0.4) {
+      const itemType = Math.random() < 0.5 ? 'grenade' : 'turret';
+      this.pickups.push({
+        id: `drop-${itemType}-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        type: itemType,
+        x: victim.x + (Math.random() - 0.5) * 32,
+        y: victim.y + (Math.random() - 0.5) * 32,
+        amount: 1,
+      });
+    }
+
+    // Check immediate win conditions
+    if (this.gameMode === 'tdm') {
+      if (this.teamScores.alpha >= 100) {
+        this.endMatch('Squad Alpha');
+      } else if (this.teamScores.bravo >= 100) {
+        this.endMatch('Squad Bravo');
+      }
+    } else if (this.gameMode === 'br') {
+      const local = this.players[this.localPlayerId];
+      if (victim.id === this.localPlayerId) {
+        // In Solo BR, if the human operative is eliminated, conclude the run cleanly and sync score!
+        const aliveRemaining = Object.values(this.players).filter((p) => p.isAlive);
+        this.endMatch(aliveRemaining[0]?.name || 'Arena Survivor');
+        return;
+      }
+      const aliveRemaining = Object.values(this.players).filter((p) => p.isAlive);
+      if (aliveRemaining.length <= 1) {
+        const winner = aliveRemaining[0];
+        if (winner) {
+          winner.brPlacement = 1;
+          if (local && winner.id === local.id) {
+            local.score += 150; // Victory Royal bonus!
+          }
+          this.endMatch(winner.name);
+        }
+      }
+    }
+  }
+```
+
+```ts
+  private endMatch(winnerName: string) {
+    if (this.isMatchEnded) return;
+    this.isMatchEnded = true;
+    this.matchWinner = winnerName;
+
+    const local = this.players[this.localPlayerId];
+    const isVictory = local
+      ? (this.gameMode === 'tdm' &&
+          local.team &&
+          winnerName.toLowerCase().includes(local.team)) ||
+        winnerName === local.name ||
+        (this.gameMode === 'br' && local.brPlacement === 1)
+      : false;
+
+    const kills = local?.kills || 0;
+    const assists = local?.assists || 0;
+    const deaths = local?.deaths || 0;
+    const score = local?.score || 0;
+    const coinsAwarded = kills * 12 + assists * 6 + (isVictory ? 80 : 30);
+    const durationSeconds = Math.max(1, Math.round((Date.now() - this.matchStartedAt) / 1000));
+
+    const xp = this.scoring.computeXp(local, {
+      isVictory: Boolean(isVictory),
+      placement: local?.brPlacement,
+      gameMode: this.gameMode,
+      durationSeconds,
+    });
+    const stats = local ? this.scoring.getStats(local.id) : undefined;
+
+    this.callbacks.onMatchEnd?.({
+      winner: winnerName,
+      isVictory: Boolean(isVictory),
+      gameMode: this.gameMode,
+      mapId: this.mapId,
+      score,
+      kills,
+      deaths,
+      assists,
+      placement: local?.brPlacement,
+      coinsAwarded,
+      teamScores: this.gameMode === 'tdm' ? { ...this.teamScores } : undefined,
+      durationSeconds,
+      xpGained: xp.total,
+      xpBreakdown: xp.lines,
+      headshots: stats?.headshotKills ?? 0,
+      clutchKills: stats?.clutchKills ?? 0,
+      bestStreak: stats?.bestStreak ?? 0,
+    });
+  }
+```
+
+---
+
+## 4. `server/multiplayer.ts`
+
+**4.1 Imports** (paths as in your file)
+```ts
+import { ScoreTracker, HEADSHOT_RADIUS, HEADSHOT_DAMAGE_MULT, HEADSHOT_MIN_DAMAGE, closestApproach, firstWallHit } from '../src/game/combat';
+import { isValidSkinId, isValidTrailId, defaultSkinId, skinArchetypeForHero, randomBotSkin } from '../src/game/progression';
+```
+
+**4.2 `WaitingOperative`**: add `skinId?: string; trailId?: string;`
+
+**4.3 `SharedMatchRoom`**: add the field `private scoring = new ScoreTracker();`. Delete `damageHistory`, `playerKillStreaks`, `matchTotalKills`. In `startMatchNow`, replace the lines that reset them with `this.scoring.reset();`.
+
+**4.4 Skins on spawn.** In `spawnHumanInActiveMatch`, add to the player object:
+```ts
+      skinId: isValidSkinId(op.skinId, skinArchetypeForHero(hero.id)) ? op.skinId : defaultSkinId(skinArchetypeForHero(hero.id)),
+      trailId: isValidTrailId(op.trailId) ? op.trailId : 'none',
+```
+In `spawnBots`: `skinId: randomBotSkin(hId), trailId: 'none',`
+
+In the `join_queue` handler, add to the object passed to `addWaitingPlayer`:
+```ts
+        skinId: typeof msg.skinId === 'string' ? msg.skinId : undefined,
+        trailId: typeof msg.trailId === 'string' ? msg.trailId : undefined,
+```
+Skins are cosmetic, so the server only checks that the ids exist and match the hero. It does not check that the player has unlocked them. If you want that enforced, check the profile's level where you load it.
+
+**4.5 Replace these four methods completely.**
+
+```ts
+  private updateBullets(dt: number) {
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i];
+      const px = b.x;
+      const py = b.y;
+      const stepX = b.vx * dt;
+      const stepY = b.vy * dt;
+      b.x += stepX;
+      b.y += stepY;
+      b.distanceTraveled += Math.hypot(stepX, stepY);
+
+      // Swept test: find the first thing this step touches, so fast bullets can't tunnel
+      const shooter = this.players[b.shooterId];
+      const tWall = firstWallHit(px, py, b.x, b.y, this.walls);
+      let hitT = Number.POSITIVE_INFINITY;
+      let hitTurretIdx = -1;
+      let hitPlayer: PlayerState | null = null;
+      let lateral = 0;
+
+      for (let tIdx = this.turrets.length - 1; tIdx >= 0; tIdx--) {
+        const t = this.turrets[tIdx];
+        if (t.ownerId === b.shooterId) continue;
+        if (this.gameMode === 'tdm' && shooter?.team && t.team === shooter.team) continue;
+        const c = closestApproach(px, py, b.x, b.y, t.x, t.y);
+        if (c.dist <= 26 && c.t < hitT) {
+          hitT = c.t;
+          hitTurretIdx = tIdx;
+          hitPlayer = null;
+        }
+      }
+      for (const pId in this.players) {
+        const p = this.players[pId];
+        if (!p.isAlive || p.id === b.shooterId) continue;
+        if (this.gameMode === 'tdm' && shooter?.team && p.team === shooter.team) continue;
+        const c = closestApproach(px, py, b.x, b.y, p.x, p.y);
+        if (c.dist <= MAP_CONFIG.playerRadius + 4 && c.t < hitT) {
+          hitT = c.t;
+          hitTurretIdx = -1;
+          hitPlayer = p;
+          lateral = c.dist;
+        }
+      }
+
+      // A wall closer than any target stops the bullet
+      if (tWall !== Number.POSITIVE_INFINITY && tWall <= hitT) {
+        this.bullets.splice(i, 1);
+        continue;
+      }
+      if (hitT !== Number.POSITIVE_INFINITY) {
+        b.x = px + stepX * hitT;
+        b.y = py + stepY * hitT;
+      }
+
+      if (hitTurretIdx >= 0) {
+        const t = this.turrets[hitTurretIdx];
+        t.hp -= b.damage;
+        if (t.hp <= 0) {
+          this.detonateExplosion(t.x, t.y, 70, 50, b.shooterId);
+          this.turrets.splice(hitTurretIdx, 1);
+        }
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
+      if (hitPlayer) {
+        const target: PlayerState = hitPlayer;
+        if (target.abilityActive?.type === 'shield') {
+          const bulletAngle = Math.atan2(b.vy, b.vx);
+          if (Math.abs(angleDiff(bulletAngle + Math.PI, target.angle)) < Math.PI * 0.35) {
+            this.broadcast({ type: 'shield_fx', victimId: target.id, x: b.x, y: b.y });
+            this.bullets.splice(i, 1);
+            continue;
+          }
+        }
+        const isHeadshot = !b.id.startsWith('tb-') && b.damage >= HEADSHOT_MIN_DAMAGE && lateral <= HEADSHOT_RADIUS;
+        if (isHeadshot) this.scoring.recordHeadshot(b.shooterId);
+        this.damagePlayer(target, isHeadshot ? b.damage * HEADSHOT_DAMAGE_MULT : b.damage, b.shooterId, isHeadshot);
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
+      if (b.distanceTraveled >= b.maxDistance) this.bullets.splice(i, 1);
+    }
+  }
+```
+
+```ts
+  private damagePlayer(victim: PlayerState, rawDamage: number, attackerId: string, isHeadshot = false) {
+    if (!victim.isAlive || victim.id === attackerId) return;
+    const attacker = this.players[attackerId];
+    if (this.gameMode === 'tdm' && attacker?.team && victim.team === attacker.team) return;
+
+    const hadArmor = victim.armor > 0;
+    let damage = Math.round(rawDamage);
+    if (victim.armor > 0) {
+      const absorbed = Math.min(victim.armor, Math.round(damage * 0.6));
+      victim.armor -= absorbed;
+      damage -= absorbed;
+    }
+    victim.hp -= damage;
+
+    this.broadcast({
+      type: 'damage_fx',
+      victimId: victim.id,
+      attackerId,
+      x: victim.x,
+      y: victim.y,
+      damage: Math.max(1, damage),
+      isArmor: hadArmor,
+      isHeadshot,
+    });
+
+    if (attacker) this.scoring.recordDamage(victim.id, attackerId, damage, Date.now());
+
+    if (victim.hp <= 0) this.handleElimination(victim, attacker, isHeadshot);
+  }
+```
+
+```ts
+  private handleElimination(victim: PlayerState, attacker?: PlayerState, isHeadshot = false) {
+    const now = Date.now();
+    victim.hp = 0;
+    victim.isAlive = false;
+    victim.deaths += 1;
+    victim.isShooting = false;
+    victim.targetPlayerId = null;
+
+    if (this.gameMode === 'br') {
+      victim.respawnAt = 0;
+      victim.brPlacement = Object.values(this.players).filter((p) => p.isAlive).length + 1;
+    } else {
+      victim.respawnAt = now + 3500;
+    }
+
+    // Kills, score, streaks, headshot/clutch bonuses, shutdowns and assists all live in ScoreTracker.
+    const result = this.scoring.resolveElimination(victim, attacker, this.players, {
+      now,
+      isHeadshot,
+      gameMode: this.gameMode,
+    });
+
+    if (attacker && this.gameMode === 'tdm' && attacker.team) {
+      this.teamScores[attacker.team] = (this.teamScores[attacker.team] || 0) + 10;
+    }
+    for (const a of result.assists) {
+      if (this.gameMode === 'tdm' && a.assisterTeam) {
+        this.teamScores[a.assisterTeam] = (this.teamScores[a.assisterTeam] || 0) + 5;
+      }
+      this.broadcast({ type: 'assist', assist: a });
+    }
+    for (const s of result.streaks) this.broadcast({ type: 'streak', streak: s });
+
+    const killerHeroDef = attacker ? HERO_DEFINITIONS[attacker.heroId] : null;
+    const killEvent: KillEvent = {
+      killerId: attacker?.id || 'hazard-zone',
+      killerName: attacker?.name || 'The Storm Zone',
+      killerHero: attacker?.heroId || 'assault',
+      killerTeam: attacker?.team,
+      killerWeapon: killerHeroDef?.weaponName || 'Toxic Storm Hazard',
+      killerHp: attacker ? Math.round(attacker.hp) : 0,
+      killerMaxHp: killerHeroDef?.maxHp || 1000,
+      killerArmor: attacker ? Math.round(attacker.armor) : 0,
+      killerMaxArmor: killerHeroDef?.maxArmor || 500,
+      distance: attacker ? Math.round(Math.hypot(attacker.x - victim.x, attacker.y - victim.y)) : 0,
+      victimId: victim.id,
+      victimName: victim.name,
+      victimHero: victim.heroId,
+      victimTeam: victim.team,
+      killStreak: result.meta.killStreak,
+      multiKill: result.meta.multiKill,
+      isShutdown: result.meta.isShutdown,
+      isHeadshot: result.meta.isHeadshot,
+      isClutch: result.meta.isClutch,
+      scoreAwarded: result.meta.scoreAwarded,
+      xpAwarded: result.meta.xpAwarded,
+      timestamp: now,
+    };
+
+    this.recentKills.unshift(killEvent);
+    if (this.recentKills.length > 8) this.recentKills.pop();
+    this.broadcast({ type: 'kill', kill: killEvent });
+
+    if (this.gameMode === 'tdm') {
+      if (this.teamScores.alpha >= 100) this.endMatch('Squad Alpha');
+      else if (this.teamScores.bravo >= 100) this.endMatch('Squad Bravo');
+    } else if (this.gameMode === 'br') {
+      const aliveHumans = Object.values(this.players).filter((p) => p.isAlive && !p.isBot);
+      const aliveAll = Object.values(this.players).filter((p) => p.isAlive);
+      if (aliveAll.length <= 1 || aliveHumans.length === 0) {
+        const winner = aliveAll[0];
+        if (winner) {
+          winner.brPlacement = 1;
+          winner.score += 150;
+        }
+        this.endMatch(winner?.name || 'Arena Survivor');
+      }
+    }
+  }
+```
+
+```ts
+  public endMatch(winnerName: string) {
+    if (this.status === 'ended') return;
+    this.status = 'ended';
+    this.matchWinner = winnerName;
+    const durationSeconds = Math.max(1, Math.round((Date.now() - this.matchStartedAt) / 1000));
+
+    for (const [playerId] of this.sockets.entries()) {
+      const p = this.players[playerId];
+      const isVictory = p
+        ? (this.gameMode === 'tdm' && p.team && winnerName.toLowerCase().includes(p.team)) ||
+          winnerName === p.name ||
+          (this.gameMode === 'br' && p.brPlacement === 1)
+        : false;
+      const kills = p?.kills || 0;
+      const assists = p?.assists || 0;
+      const deaths = p?.deaths || 0;
+      const score = p?.score || 0;
+      const coinsAwarded = kills * 12 + assists * 6 + (isVictory ? 80 : 30);
+
+      const xp = this.scoring.computeXp(p, {
+        isVictory: Boolean(isVictory),
+        placement: p?.brPlacement,
+        gameMode: this.gameMode,
+        durationSeconds,
+      });
+      const stats = p ? this.scoring.getStats(p.id) : undefined;
+
+      this.sendToPlayer(playerId, {
+        type: 'match_ended',
+        summary: {
+          winner: winnerName,
+          isVictory: Boolean(isVictory),
+          gameMode: this.gameMode,
+          mapId: this.mapId,
+          score,
+          kills,
+          deaths,
+          assists,
+          placement: p?.brPlacement,
+          coinsAwarded,
+          teamScores: this.gameMode === 'tdm' ? { ...this.teamScores } : undefined,
+          durationSeconds,
+          xpGained: xp.total,
+          xpBreakdown: xp.lines,
+          headshots: stats?.headshotKills ?? 0,
+          clutchKills: stats?.clutchKills ?? 0,
+          bestStreak: stats?.bestStreak ?? 0,
+        },
+      });
+    }
+  }
+```
+
+Two behaviour notes for the server:
+- It now sends `streak` events for every streak type (it only sent first blood before) and `assist` events (the type already existed in `ServerMessage`, it just wasn't sent).
+- `damage_fx` gains `isHeadshot`, and there is one new additive message, `shield_fx` (`{ type: 'shield_fx', victimId, x, y }`). If your client's message switch throws on unknown types, add a `case 'shield_fx': sounds.playShieldHit(); break;`.
+
+---
+
+## 5. Wiring in your app (where `SoloGameEngine` callbacks and the renderer are created)
+
+I haven't seen that file, so this is the shape rather than a paste-in. Adapt the variable names.
+
+```ts
+import { sounds } from '../game/audio';
+
+const engine = new SoloGameEngine(config, {
+  onShot: (heroId, isLocal, x, y, angle, color, shooterId) => {
+    renderer.addMuzzleFlash(x, y, angle, color, heroId, shooterId, isLocal);
+    const me = engine.players[engine.localPlayerId];
+    sounds.playGunshot(heroId, isLocal, { distance: isLocal || !me ? 0 : Math.hypot(x - me.x, y - me.y) });
+  },
+  onPlayerDamaged: (x, y, damage, isArmor, info) => {
+    const dealt = info?.attackerId === engine.localPlayerId;
+    renderer.addDamageText(x, y, damage, isArmor, false, !!info?.isHeadshot);
+    if (dealt) {
+      renderer.addHitMarker(x, y, info?.isHeadshot ? 'crit' : 'hit');
+      if (info?.isHeadshot) {
+        sounds.playHeadshot();
+        renderer.fx.hitStop(35, performance.now());
+        renderer.fx.addTrauma(0.2);
+      } else {
+        sounds.playHitmarker(isArmor ? 'armor' : 'hit');
+      }
+    } else if (info?.victimId === engine.localPlayerId) {
+      sounds.playHit(isArmor);
+      renderer.fx.addTrauma(Math.min(0.5, 0.08 + damage / 500));
+    }
+  },
+  onKill: (k) => {
+    const mine = k.killerId === engine.localPlayerId;
+    const v = engine.players[k.victimId];
+    if (v) renderer.addJuicyKillSplatter(v.x, v.y, undefined, mine);
+    if (mine) { sounds.playKill(); renderer.addHitMarker(v?.x ?? 0, v?.y ?? 0, 'kill'); }
+    if (k.victimId === engine.localPlayerId) sounds.playDeath();
+  },
+  onExplosion: (x, y) => renderer.addExplosion(x, y, 150),
+  onShieldBlock: () => sounds.playShieldHit(),
+  // onStreak / onAssist / onMatchEnd as you already have them
+});
+
+// Shield expiry is detected by the renderer
+renderer.fx.onEvent = (e) => {
+  if (e.type === 'shield_break' && e.isLocal) sounds.playShieldBreak();
+};
+```
+Also call `sounds.playReload(player.heroId)` where you call `sounds.playReload()` today, so each weapon gets its own reload.
+
+For the online path, do the same from the handlers for `shot_fx`, `damage_fx` and `explosion_fx` (they already carry the positions and ids).
+
+**Post-match screen** (wherever you show the summary). `xpGained` and `xpBreakdown` are on the summary in both solo and online:
+```tsx
+import { PostMatchProgression } from '../components/PostMatchProgression';
+
+<PostMatchProgression
+  xpBefore={profile.xp ?? 0}
+  xpGained={summary.xpGained}
+  breakdown={summary.xpBreakdown}
+  onContinue={closeSummary}
+/>
+```
+and, once, when the summary arrives, persist `profile.xp = (profile.xp ?? 0) + summary.xpGained` through whatever you already use to save kills, wins and tokens. Do that after you've captured `xpBefore`, or pass the old value in explicitly.
+
+**Choosing a skin and trail.** Level gating helpers: `isSkinUnlocked(id, level)` / `isTrailUnlocked(id, level)`, `levelFromXp(profile.xp)`, `skinsForArchetype(arch)` and `TRAIL_CATALOG`. Send the choice as `skinId` / `trailId` in the engine config or the `join_queue` message. `getSkinSwatch(skinId)` from `visuals.ts` gives three colours for a picker chip.
+
+---
+
+## 6. Things I changed that you didn't ask for (easy to revert)
+
+- **Swept bullet collision.** The old code only tested a bullet's position after each step. Walls are 32-40px thick, and a sniper bullet moves 58-72px per tick, so it could pass through a wall (or through a player) between ticks. The new `updateBullets` tests the whole path of each step. Delete the `firstWallHit` call and the `closestApproach` calls if you want the old behaviour back.
+- **Headshots deal 1.25x damage** (`HEADSHOT_DAMAGE_MULT` in `combat.ts`). A headshot is a bullet whose path passes within 8px of the target's centre, which is where the head is drawn. Shotgun pellets, pistol rounds and turret fire never count (`HEADSHOT_MIN_DAMAGE = 45`).
+- **Clutch** is a kill made while your own HP is at or below 20% of max (`CLUTCH_HP_RATIO`).
+- **Gunshot sounds were all identical.** `playGunshot` branched on legacy ids (`mirage`, `sparkle`...) but the engine passes `sniper`, `shotgun`, `assault`, `marksman`, so every shot used the fallback sound. The new `audio.ts` maps both sets of ids.

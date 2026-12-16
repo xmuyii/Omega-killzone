@@ -27,7 +27,9 @@ export type StreakType =
   | 'unstoppable'
   | 'godlike'
   | 'shutdown'
-  | 'first_blood';
+  | 'first_blood'
+  | 'headshot'
+  | 'clutch';
 
 export interface StreakEvent {
   id: string;
@@ -246,6 +248,9 @@ export interface Bullet {
   isExplosive?: boolean;
   isTurret?: boolean;
   effectColor?: string;
+  weaponId?: WeaponId;
+  pierceLeft?: number;
+  hitIds?: string[];
 }
 
 export interface ActiveAbility {
@@ -307,6 +312,12 @@ export interface PlayerState {
   homeSector?: number;
   isTimedOut?: boolean;
   timeoutUntil?: number;
+  skinId?: string;
+  trailId?: string;
+  emblemId?: string;
+  camoId?: string;
+  rankTier?: RankTierId;
+  level?: number;
 }
 
 export interface KillEvent {
@@ -327,6 +338,10 @@ export interface KillEvent {
   killStreak?: number;
   multiKill?: number;
   isShutdown?: boolean;
+  isHeadshot?: boolean;
+  isClutch?: boolean;
+  scoreAwarded?: number;
+  xpAwarded?: number;
   timestamp: number;
 }
 
@@ -424,6 +439,8 @@ export type ClientMessage =
       isSpectator?: boolean;
       homeSector?: number;
       isTeleport?: boolean;
+      skinId?: string;
+      trailId?: string;
     }
   | { type: 'select_hero'; heroId: HeroId }
   | { type: 'input'; moveX: number; moveY: number; angle: number; isSprint?: boolean }
@@ -462,12 +479,46 @@ export type ServerMessage =
   | { type: 'streak'; streak: StreakEvent }
   | { type: 'assist'; assist: AssistEvent }
   | { type: 'sound_echo'; echo: SoundEcho }
+  | { type: 'shot_fx'; playerId: string; heroId: HeroId; x: number; y: number; angle: number; color?: string }
+  | {
+      type: 'damage_fx';
+      victimId: string;
+      attackerId: string;
+      x: number;
+      y: number;
+      damage: number;
+      isArmor: boolean;
+      isCrit?: boolean;
+      isHeadshot?: boolean;
+      weaponId?: WeaponId;
+    }
+  | { type: 'shield_fx'; victimId: string; x: number; y: number }
+  | { type: 'explosion_fx'; x: number; y: number; radius?: number }
   | {
       type: 'match_ended';
-      winner: string;
+      winner?: string;
       teamScores?: { alpha: number; bravo: number };
-      coinsAwarded: number;
-      stats: { kills: number; assists: number; placement?: number };
+      coinsAwarded?: number;
+      stats?: { kills: number; assists: number; placement?: number };
+      summary?: {
+        winner: string;
+        isVictory: boolean;
+        gameMode: GameMode;
+        mapId: MapId;
+        score: number;
+        kills: number;
+        deaths: number;
+        assists: number;
+        placement?: number;
+        coinsAwarded: number;
+        teamScores?: { alpha: number; bravo: number };
+        durationSeconds?: number;
+        xpGained?: number;
+        xpBreakdown?: XpBreakdownLine[];
+        headshots?: number;
+        clutchKills?: number;
+        bestStreak?: number;
+      };
     }
   | {
       type: 'map_transition';
@@ -680,6 +731,8 @@ export interface PlayerProfile {
   level?: number;
   rankTier?: RankTierId;
   progression?: ProgressionState;
+  equippedSkins?: Record<string, string>;
+  equippedTrail?: string;
 }
 
 

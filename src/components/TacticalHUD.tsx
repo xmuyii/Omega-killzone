@@ -374,7 +374,7 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
                 <span className="text-amber-400 group-hover:underline text-[9px] font-mono hidden md:inline">[H]</span>
               </div>
               <div className="text-xs md:text-base font-black tracking-tight italic text-slate-100 uppercase truncate max-w-[90px] md:max-w-[140px]">
-                {player?.name || 'GHOST_X'}
+                {player?.name || 'ỌDẸ_X'}
               </div>
             </div>
           </button>
@@ -1189,10 +1189,10 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
               </span>
               <div className="grid grid-cols-4 gap-1.5">
                 {[
-                  { id: 'sniper' as HeroId, name: 'GHOST', role: 'Sniper', color: '#10b981' },
-                  { id: 'shotgun' as HeroId, name: 'BREACH', role: 'Shotgun', color: '#ef4444' },
-                  { id: 'assault' as HeroId, name: 'VANGUARD', role: 'Assault', color: '#38bdf8' },
-                  { id: 'marksman' as HeroId, name: 'DEADEYE', role: 'Marksman', color: '#f59e0b' },
+                  { id: 'sniper' as HeroId, name: 'ỌDẸ', role: 'Sniper', color: '#10b981' },
+                  { id: 'shotgun' as HeroId, name: 'ỌMỌ ÀÀRÁ', role: 'Shotgun', color: '#ef4444' },
+                  { id: 'assault' as HeroId, name: 'ỌMỌ ÒGÚN', role: 'Assault', color: '#38bdf8' },
+                  { id: 'marksman' as HeroId, name: 'OJÚ ỌDẸ', role: 'Marksman', color: '#f59e0b' },
                 ].map((op) => {
                   const isSelected = hero.id === op.id;
                   return (

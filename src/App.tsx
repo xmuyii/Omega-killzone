@@ -39,6 +39,8 @@ import { MatchLobbyModal, MultiplayerMatchStartPayload } from './components/Matc
 import { ControlsConfig, getControlsConfig, saveControlsConfig } from './game/controlsConfig';
 import { isBotPlayer } from './game/botUtils';
 import { OrientationGuard } from './components/OrientationGuard';
+import { LegalModal } from './components/LegalModal';
+import { LegalDocTab, LEGAL_DOCUMENTS } from './config/legal';
 import { requestLandscapeMode } from './utils/orientation';
 import { X } from 'lucide-react';
 import {
@@ -55,6 +57,7 @@ import {
   setTurretInventory,
   saveEquippedLoadout,
   CUSTOM_WEAPONS,
+  getProgression,
 } from './game/loadoutData';
 import {
   setProgressionAuthToken,
@@ -72,6 +75,14 @@ function sanitizeLeaderboardPayload(raw: any): LeaderboardData {
     lastWeek: cleanList(raw?.lastWeek),
     allTime: cleanList(raw?.allTime),
   };
+}
+
+function getLegalTabFromPath(pathname: string): LegalDocTab | null {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  if (clean === '/terms' || clean === '/terms-of-service') return 'terms';
+  if (clean === '/privacy' || clean === '/privacy-policy') return 'privacy';
+  if (clean === '/refunds' || clean === '/refund-policy') return 'refunds';
+  return null;
 }
 
 export default function App() {
@@ -173,6 +184,10 @@ export default function App() {
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState<boolean>(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isScoreboardOpen, setIsScoreboardOpen] = useState<boolean>(false);
+  const [standaloneLegalTab, setStandaloneLegalTab] = useState<LegalDocTab | null>(() =>
+    typeof window !== 'undefined' ? getLegalTabFromPath(window.location.pathname) : null
+  );
+  const [legalModalTab, setLegalModalTab] = useState<LegalDocTab | null>(null);
 
   // Refs for 60fps engine loop & latest auth/multiplayer state
   const playerNameRef = useRef<string>(playerName);
@@ -240,6 +255,35 @@ export default function App() {
     }
   }, [fetchLeaderboard, playerName]);
 
+  useEffect(() => {
+    const onPopState = () => {
+      const tabFromUrl = getLegalTabFromPath(window.location.pathname);
+      setStandaloneLegalTab(tabFromUrl);
+      if (!tabFromUrl) {
+        setLegalModalTab(null);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const openLegalPage = useCallback((tab: LegalDocTab) => {
+    setLegalModalTab(tab);
+    try {
+      window.history.pushState({}, '', LEGAL_DOCUMENTS[tab].path);
+    } catch {}
+  }, []);
+
+  const closeLegalPage = useCallback(() => {
+    setLegalModalTab(null);
+    setStandaloneLegalTab(null);
+    try {
+      if (getLegalTabFromPath(window.location.pathname)) {
+        window.history.pushState({}, '', '/');
+      }
+    } catch {}
+  }, []);
+
   const isAnyOverlayOpen =
     isSatOpen ||
     isCalibrationModalOpen ||
@@ -250,6 +294,7 @@ export default function App() {
     isScoreboardOpen ||
     isOnboardingOpen ||
     showLastWeekWinners ||
+    Boolean(legalModalTab) ||
     Boolean(matchSummary);
 
   useEffect(() => {
@@ -404,6 +449,7 @@ export default function App() {
       const activeRoom = config.roomId || `solo-${config.gameMode}`;
       const loadout = getEquippedLoadout();
       const turretStock = getTurretInventory();
+      const equippedCosmetics = getProgression().equipped;
 
       setPlayerName(activeName);
       setCurrentHeroId(activeHero);
@@ -427,6 +473,8 @@ export default function App() {
           weaponId: loadout.weaponId,
           effectId: loadout.effectId,
           turretCount: turretStock,
+          skinId: equippedCosmetics.skinId,
+          trailId: equippedCosmetics.trailId,
           roomId: activeRoom,
         },
         {
@@ -437,40 +485,42 @@ export default function App() {
               const target = engineRef.current?.players[kill.victimId];
               if (target && rendererRef.current) {
                 const vHero = HERO_DEFINITIONS[kill.victimHero] || HERO_DEFINITIONS.assault;
-                rendererRef.current.addJuicyKillSplatter(target.x, target.y, vHero.color);
+                rendererRef.current.addJuicyKillSplatter(target.x, target.y, vHero.color, true);
               }
             }
           },
           onStreak: (streak) => {
             setActiveStreakEvent(streak);
           },
-          onShot: (heroId, isLocal, x, y, angle, color) => {
-            if (isLocal || Math.random() < 0.45) {
-              sounds.playGunshot(heroId, isLocal);
+          onShot: (heroId, isLocal, x, y, angle, color, shooterId) => {
+            const localP = worldStateRef.current?.players?.[playerIdRef.current];
+            const dist = !isLocal && localP ? Math.hypot(x - localP.x, y - localP.y) : 0;
+            const pan = !isLocal && localP ? Math.max(-0.9, Math.min(0.9, (x - localP.x) / 600)) : 0;
+            if (isLocal || (dist < 1100 && Math.random() < 0.6)) {
+              sounds.playGunshot(heroId, isLocal, { distance: dist, pan });
             }
-            rendererRef.current?.addMuzzleFlash(x, y, angle, color);
+            rendererRef.current?.addMuzzleFlash(
+              x,
+              y,
+              angle,
+              color,
+              heroId,
+              shooterId || (isLocal ? playerIdRef.current : 'bot'),
+              isLocal
+            );
           },
-          onPlayerDamaged: (x, y, damage, isArmor, meta) => {
-            const isIncoming = meta?.victimId === playerIdRef.current;
-            const wJuice = meta?.weaponId ? CUSTOM_WEAPONS[meta.weaponId]?.juice : undefined;
+          onHit: (e) => {
             if (rendererRef.current) {
-              rendererRef.current.addHitFx({
-                x,
-                y,
-                damage: Math.max(1, damage),
-                crit: meta?.isCrit,
-                kill: meta?.isKill,
-                killStreak: meta?.killStreak,
-                weaponJuice: wJuice,
-                incoming: isIncoming,
-              });
-              rendererRef.current.addImpactSparks(x, y, isArmor ? '#38bdf8' : '#ef4444');
+              rendererRef.current.hitFeedback(e);
             } else {
-              sounds.playHit(isArmor);
+              sounds.playHit(e.isArmor);
             }
+          },
+          onShieldBlock: () => {
+            sounds.playShieldHit();
           },
           onExplosion: (x, y) => {
-            rendererRef.current?.addImpactSparks(x, y, '#f97316');
+            rendererRef.current?.addExplosion(x, y, 150);
           },
           onMatchEnd: (summary) => {
             setMatchSummary(summary);
@@ -563,42 +613,58 @@ export default function App() {
               const target = remoteWorldRef.current?.players?.[kill.victimId];
               if (target && rendererRef.current) {
                 const vHero = HERO_DEFINITIONS[kill.victimHero] || HERO_DEFINITIONS.assault;
-                rendererRef.current.addJuicyKillSplatter(target.x, target.y, vHero.color);
+                rendererRef.current.addJuicyKillSplatter(target.x, target.y, vHero.color, true);
               }
             }
           } else if (msg.type === 'streak' && msg.streak) {
             setActiveStreakEvent(msg.streak);
           } else if (msg.type === 'shot_fx') {
-            const isLocal = msg.shooterId === playerIdRef.current;
-            if (isLocal || Math.random() < 0.45) {
-              sounds.playGunshot(msg.heroId || 'assault', isLocal);
+            const shooterId = msg.shooterId || msg.playerId || 'remote';
+            const isLocal = shooterId === playerIdRef.current;
+            const localP = remoteWorldRef.current?.players?.[playerIdRef.current];
+            const dist = !isLocal && localP ? Math.hypot(msg.x - localP.x, msg.y - localP.y) : 0;
+            const pan = !isLocal && localP ? Math.max(-0.9, Math.min(0.9, (msg.x - localP.x) / 600)) : 0;
+            if (isLocal || (dist < 1100 && Math.random() < 0.6)) {
+              sounds.playGunshot(msg.heroId || 'assault', isLocal, { distance: dist, pan });
             }
-            rendererRef.current?.addMuzzleFlash(msg.x, msg.y, msg.angle, msg.color);
+            rendererRef.current?.addMuzzleFlash(
+              msg.x,
+              msg.y,
+              msg.angle,
+              msg.color,
+              msg.heroId || 'assault',
+              shooterId,
+              isLocal
+            );
+          } else if (msg.type === 'shield_fx') {
+            sounds.playShieldHit();
           } else if (msg.type === 'damage_fx') {
             const isIncoming = msg.victimId === playerIdRef.current;
-            const isLocalDealer = !msg.shooterId || msg.shooterId === playerIdRef.current;
+            const dealerId = msg.attackerId || msg.shooterId;
+            const isLocalDealer = !dealerId || dealerId === playerIdRef.current;
             if (rendererRef.current && (isIncoming || isLocalDealer)) {
               const wJuice =
                 msg.weaponId && CUSTOM_WEAPONS[msg.weaponId as WeaponId]
                   ? CUSTOM_WEAPONS[msg.weaponId as WeaponId].juice
                   : undefined;
-              rendererRef.current.addHitFx({
+              rendererRef.current.hitFeedback({
                 x: msg.x,
                 y: msg.y,
                 damage: Math.round(msg.damage || 1),
-                crit: Boolean(msg.isCrit),
-                kill: Boolean(msg.isKill),
+                crit: Boolean(msg.isCrit || msg.isHeadshot),
+                isArmor: Boolean(msg.isArmor),
+                isKill: Boolean(msg.isKill),
                 killStreak: typeof msg.killStreak === 'number' ? msg.killStreak : undefined,
-                weaponJuice: wJuice,
+                weaponId: msg.weaponId as WeaponId | undefined,
+                juice: wJuice,
                 incoming: isIncoming,
               });
-              rendererRef.current.addImpactSparks(msg.x, msg.y, msg.isArmor ? '#38bdf8' : '#ef4444');
             } else {
               sounds.playHit(Boolean(msg.isArmor));
               rendererRef.current?.addImpactSparks(msg.x, msg.y, '#ef4444');
             }
           } else if (msg.type === 'explosion_fx') {
-            rendererRef.current?.addImpactSparks(msg.x, msg.y, '#f97316');
+            rendererRef.current?.addExplosion(msg.x, msg.y, 150);
           } else if (msg.type === 'pong' && typeof msg.clientTime === 'number') {
             setPingMs(Math.max(1, Math.round(Date.now() - msg.clientTime)));
           } else if (msg.type === 'match_ended' && msg.summary) {
@@ -673,13 +739,13 @@ export default function App() {
     if (matchModeTypeRef.current === 'multiplayer') {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: 'reload' }));
-        sounds.playReload();
+        sounds.playReload(currentHeroIdRef.current);
       }
       return;
     }
     if (!engineRef.current) return;
     engineRef.current.reload();
-    sounds.playReload();
+    sounds.playReload(currentHeroIdRef.current);
   }, []);
 
   const handleDeployTurret = useCallback(() => {
@@ -961,6 +1027,22 @@ export default function App() {
   const activeHero = HERO_DEFINITIONS[currentHeroId] || HERO_DEFINITIONS.assault;
   const localPlayerState = worldState?.players[playerId];
 
+  if (standaloneLegalTab && !hasJoined) {
+    return (
+      <LegalModal
+        standalone
+        activeTab={standaloneLegalTab}
+        onChangeTab={(nextTab) => {
+          setStandaloneLegalTab(nextTab);
+          try {
+            window.history.replaceState({}, '', LEGAL_DOCUMENTS[nextTab].path);
+          } catch {}
+        }}
+        onClose={closeLegalPage}
+      />
+    );
+  }
+
   return (
     <div
       id="game-app-root"
@@ -1050,7 +1132,7 @@ export default function App() {
 
       {/* Kill & Killstreak Banners */}
       {hasJoined && <KillBanner lastKill={lastKillEvent} localPlayerId={playerId} />}
-      {hasJoined && <KillstreakAnnouncer streakEvent={activeStreakEvent} localPlayerId={playerId} />}
+      {hasJoined && <KillstreakAnnouncer streak={activeStreakEvent} localPlayerId={playerId} />}
 
       {/* Respawn Overlay (only when run is still active) */}
       {hasJoined && !matchSummary && localPlayerState && !localPlayerState.isAlive && (
@@ -1129,6 +1211,7 @@ export default function App() {
           onEquipChange={handleEquipChange}
           onTurretBuy={handleTurretBuy}
           onCosmeticChange={() => setPlayerCoins(getPlayerCoins())}
+          onOpenLegal={openLegalPage}
         />
       )}
 
@@ -1179,6 +1262,7 @@ export default function App() {
             controlsConfig={controlsConfig}
             onChangeControlsConfig={handleUpdateControlsConfig}
             onOpenOnboarding={() => setIsOnboardingOpen(true)}
+            onOpenLegal={openLegalPage}
             externalViewRequest={menuViewRequest}
           />
         </div>
@@ -1377,6 +1461,19 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {legalModalTab && (
+        <LegalModal
+          activeTab={legalModalTab}
+          onChangeTab={(nextTab) => {
+            setLegalModalTab(nextTab);
+            try {
+              window.history.replaceState({}, '', LEGAL_DOCUMENTS[nextTab].path);
+            } catch {}
+          }}
+          onClose={closeLegalPage}
+        />
       )}
 
       {hasJoined && !matchSummary && <OrientationGuard />}

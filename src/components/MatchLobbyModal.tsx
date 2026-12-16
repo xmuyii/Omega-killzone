@@ -25,7 +25,7 @@ import {
   WeaponId,
 } from '../types/game';
 import { HERO_DEFINITIONS } from '../game/constants';
-import { MAP_OPTIONS } from '../game/loadoutData';
+import { MAP_OPTIONS, getProgression } from '../game/loadoutData';
 
 export interface WaitingPlayerSummary {
   id: string;
@@ -137,6 +137,7 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
       opened = true;
       window.clearTimeout(timeoutId);
       setConnState('waiting');
+      const equippedCosmetics = getProgression().equipped;
       ws.send(
         JSON.stringify({
           type: 'join_queue',
@@ -149,6 +150,8 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
           weaponId,
           effectId,
           turretCount,
+          skinId: equippedCosmetics.skinId,
+          trailId: equippedCosmetics.trailId,
         })
       );
     };

@@ -383,7 +383,7 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
                 <div className="bg-slate-950/70 p-2 rounded-lg border border-slate-800 text-center">
                   <div className="text-[9px] font-mono text-slate-400 uppercase flex items-center justify-center gap-1">
                     <Coins className="w-3 h-3 text-amber-400" />
-                    <span>TOKENS</span>
+                    <span>CREDITS</span>
                   </div>
                   <div className="text-sm font-black font-mono text-amber-400">
                     {profile.tokens.toLocaleString()}

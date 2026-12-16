@@ -1,5 +1,6 @@
 import type { Bush, HeroId, Wall } from '../types/game';
 import { MAP_CONFIG } from './constants';
+import { skinArchetypeForHero, type SkinArchetype } from './progression';
 
 /**
  * Terrain themes and top-down operatives for Oyeku Killzone 0.
@@ -787,7 +788,7 @@ export function drawThemedBush(ctx: CanvasRenderingContext2D, theme: ThemeId, b:
 // Operatives (top-down characters)
 // ---------------------------------------------------------------------------
 
-export type Archetype = 'ode' | 'alagbede' | 'eso' | 'omooya';
+export type Archetype = SkinArchetype;
 
 export const OPERATIVE_INFO: Record<Archetype, { name: string; title: string; patron: string; weapon: string }> = {
   ode: { name: 'Ọdẹ', title: 'The Hunter', patron: 'Ọ̀ṣọ́ọ̀sì', weapon: 'Ọfà Ọ̀ṣọ́ọ̀sì' },
@@ -798,22 +799,146 @@ export const OPERATIVE_INFO: Record<Archetype, { name: string; title: string; pa
 
 /** Maps every HeroId (including the legacy aliases) onto one of the four archetypes. */
 export function resolveArchetype(heroId: HeroId | string): Archetype {
-  switch (heroId) {
-    case 'sniper':
-    case 'valkyrie':
-    case 'mirage':
-    case 'raven':
-      return 'ode';
-    case 'shotgun':
-    case 'sparkle':
-    case 'titan':
-      return 'alagbede';
-    case 'marksman':
-    case 'bastion':
-      return 'omooya';
-    default:
-      return 'eso';
+  return skinArchetypeForHero(heroId);
+}
+
+// ---------------------------------------------------------------------------
+// Skins: palettes
+// ---------------------------------------------------------------------------
+
+/** Every colour role the operative drawers use. Not every archetype uses every role. */
+export interface SkinPalette {
+  skin: string; skinShade: string;
+  legs: string; boots: string;
+  cloth1: string; cloth2: string;
+  mantle1: string; mantle2: string; mantle3: string;
+  leather: string; leather2: string; wood: string;
+  metal1: string; metal2: string; metal3: string;
+  iron1: string; iron2: string; iron3: string;
+  trim: string; trim2: string; bone: string; glow: string;
+  head1: string; head2: string;
+  accent: string; accent2: string;
+  /** Optional soft glow drawn under the sprite (top-tier skins) */
+  aura?: string;
+}
+
+const COMMON: SkinPalette = {
+  skin: '#6b432a', skinShade: '#4a2d1b', legs: '#2a2320', boots: '#17110d',
+  cloth1: '#444444', cloth2: '#222222', mantle1: '#2f5d3a', mantle2: '#3f7a47', mantle3: '#244a31',
+  leather: '#5b3a22', leather2: '#3b2616', wood: '#6b4423',
+  metal1: '#1f2933', metal2: '#111827', metal3: '#0f172a',
+  iron1: '#8b8f99', iron2: '#3b3f48', iron3: '#6b7280',
+  trim: '#c8923a', trim2: '#92560a', bone: '#f1e6c8', glow: '#34d399',
+  head1: '#1f3d2b', head2: '#16301f', accent: '#38bdf8', accent2: '#be123c',
+};
+
+/** The default skin of each operative. These are the original colours. */
+const BASE_PALETTES: Record<Archetype, SkinPalette> = {
+  ode: {
+    ...COMMON,
+    skin: '#6b432a', skinShade: '#4a2d1b', legs: '#2c2a1e', boots: '#1a120b',
+    cloth1: '#2f4d38', cloth2: '#16281d', head1: '#1f3d2b', head2: '#16301f',
+  },
+  alagbede: {
+    ...COMMON,
+    skin: '#4a2c1c', skinShade: '#2f1a10', legs: '#2a2320', boots: '#17110d',
+    cloth1: '#4a3526', cloth2: '#241810', leather2: '#1a110b', metal1: '#27272a', metal3: '#1f2937',
+    bone: '#d1d5db', accent: '#b91c1c', accent2: '#0f0f12',
+  },
+  eso: {
+    ...COMMON,
+    skin: '#7a4a30', skinShade: '#523020', legs: '#1b2440', boots: '#120d0a',
+    cloth1: '#26407a', cloth2: '#121f45', head1: '#1e3a8a', head2: '#2d4fb0',
+    bone: '#f1f5f9', trim: '#e7c27a', accent: '#38bdf8', accent2: '#be123c',
+  },
+  omooya: {
+    ...COMMON,
+    skin: '#8a5636', skinShade: '#5b3822', legs: '#3a1220', boots: '#1a0d0a',
+    cloth1: '#6b1a2e', cloth2: '#33091a', head1: '#be185d', head2: '#581c87',
+    trim: '#fbbf24', trim2: '#92560a', bone: '#f5e6c8', glow: '#f59e0b',
+    accent: '#9f1239', accent2: '#7e22ce', leather2: '#2b1204',
+  },
+};
+
+/**
+ * Colourways. Each one only overrides cloth, headwear and trim roles, so the skin
+ * tone, weapon and boots stay recognisable. Etu, Sanyan and Alaari are the three
+ * classic aso-oke weaves; Imole is the top-tier light skin.
+ */
+const VARIANT_OVERRIDES: Record<string, Partial<SkinPalette>> = {
+  default: {},
+  etu: {
+    cloth1: '#27357a', cloth2: '#0f1636', head1: '#27357a', head2: '#111a45',
+    mantle1: '#2b3a85', mantle2: '#4150a8', mantle3: '#1b2559',
+    trim: '#e5e7eb', accent: '#c7d2fe', accent2: '#e5e7eb', glow: '#a5b4fc',
+  },
+  sanyan: {
+    cloth1: '#a47b4b', cloth2: '#5e4023', head1: '#8a6335', head2: '#5e4023',
+    mantle1: '#8a6b3c', mantle2: '#a98650', mantle3: '#6b522c',
+    trim: '#f1d9a3', trim2: '#a8702f', accent: '#d6a85b', accent2: '#5e4023', glow: '#fde68a',
+  },
+  alaari: {
+    cloth1: '#9f1239', cloth2: '#4c0519', head1: '#be123c', head2: '#7f1d1d',
+    mantle1: '#be123c', mantle2: '#e11d48', mantle3: '#881337',
+    trim: '#fbbf24', trim2: '#b45309', accent: '#fbbf24', accent2: '#fde68a', glow: '#fcd34d',
+  },
+  imole: {
+    cloth1: '#f4eed8', cloth2: '#b9a56b', head1: '#fffbeb', head2: '#e7d9b0',
+    mantle1: '#fff7d6', mantle2: '#f2e3a0', mantle3: '#d9c26b',
+    trim: '#facc15', trim2: '#ca8a04', accent: '#facc15', accent2: '#ffffff', glow: '#fde047',
+    bone: '#fffdf2', aura: 'rgba(253,224,71,0.55)',
+  },
+};
+
+const STORE_SKIN_TO_VARIANT: Record<string, string> = {
+  standard_issue: 'default',
+  adire_indigo: 'etu',
+  egungun_shroud: 'sanyan',
+  aso_oke: 'alaari',
+  ogun_ironbound: 'sanyan',
+  sango_thunder: 'alaari',
+  oya_stormveil: 'etu',
+  osun_brass: 'imole',
+  ifaa_ivory: 'imole',
+  oyeku_shade: 'etu',
+  oduduwa_crown: 'imole',
+};
+
+const paletteCache = new Map<string, SkinPalette>();
+
+/** Resolve a palette. Supports both `${arch}.${variant}` ids and store cosmetic ids. */
+export function paletteFor(arch: Archetype, skinId?: string): SkinPalette {
+  let variant = 'default';
+  if (skinId) {
+    if (skinId.startsWith(arch + '.')) {
+      const v = skinId.slice(arch.length + 1);
+      if (VARIANT_OVERRIDES[v]) variant = v;
+    } else if (STORE_SKIN_TO_VARIANT[skinId]) {
+      variant = STORE_SKIN_TO_VARIANT[skinId];
+    }
   }
+  const key = `${arch}.${variant}`;
+  let p = paletteCache.get(key);
+  if (!p) {
+    p = { ...BASE_PALETTES[arch], ...VARIANT_OVERRIDES[variant] };
+    paletteCache.set(key, p);
+  }
+  return p;
+}
+
+/** Three representative colours for UI chips (unlock cards, pickers). */
+export function getSkinSwatch(skinId: string): string[] {
+  const arch = skinId.split('.')[0] as Archetype;
+  if (BASE_PALETTES[arch]) {
+    const p = paletteFor(arch, skinId);
+    return [p.cloth1, p.trim, p.head1];
+  }
+  const mapped = STORE_SKIN_TO_VARIANT[skinId];
+  if (mapped && VARIANT_OVERRIDES[mapped]) {
+    const p = paletteFor('eso', `eso.${mapped}`);
+    return [p.cloth1, p.trim, p.head1];
+  }
+  return ['#64748b', '#94a3b8', '#cbd5e1'];
 }
 
 export interface OperativeOpts {
@@ -822,6 +947,8 @@ export interface OperativeOpts {
   recoil: number;
   now: number;
   isShooting: boolean;
+  /** e.g. 'eso.alaari'. Unknown or mismatched ids fall back to the default skin. */
+  skinId?: string;
 }
 
 /**
@@ -839,11 +966,28 @@ export function drawOperative(ctx: CanvasRenderingContext2D, heroId: HeroId | st
   ctx.ellipse(2, 3, rad * 1.15, rad * 1.0, 0, 0, TAU);
   ctx.fill();
 
+  const K = paletteFor(arch, o.skinId);
+
+  // Top-tier skins carry a soft aura under the sprite
+  if (K.aura) {
+    const pulse = 0.75 + Math.sin(now * 0.004) * 0.25;
+    const aura = ctx.createRadialGradient(0, 0, rad * 0.4, 0, 0, rad * 2.1);
+    aura.addColorStop(0, K.aura);
+    aura.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.save();
+    ctx.globalAlpha = 0.5 * pulse;
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, rad * 2.1, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+
   let tip = rad * 1.9;
-  if (arch === 'ode') tip = drawOde(ctx, o);
-  else if (arch === 'alagbede') tip = drawAlagbede(ctx, o);
-  else if (arch === 'eso') tip = drawEso(ctx, o);
-  else tip = drawOmoOya(ctx, o);
+  if (arch === 'ode') tip = drawOde(ctx, o, K);
+  else if (arch === 'alagbede') tip = drawAlagbede(ctx, o, K);
+  else if (arch === 'eso') tip = drawEso(ctx, o, K);
+  else tip = drawOmoOya(ctx, o, K);
 
   if (o.isShooting) {
     const flick = Math.floor(now / 40) % 2 ? 3 : 0;
@@ -966,18 +1110,18 @@ function rect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h:
 
 // ---- Ode: the hunter (sniper) --------------------------------------------
 
-function drawOde(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
+function drawOde(ctx: CanvasRenderingContext2D, o: OperativeOpts, K: SkinPalette): number {
   const { rad, recoil, now } = o;
-  const skin = '#6b432a';
-  const shade = '#4a2d1b';
-  legs(ctx, rad, o.stride, '#2c2a1e', '#1a120b');
-  torso(ctx, rad * 0.62, rad * 0.98, '#2f4d38', '#16281d');
+  const skin = K.skin;
+  const shade = K.skinShade;
+  legs(ctx, rad, o.stride, K.legs, K.boots);
+  torso(ctx, rad * 0.62, rad * 0.98, K.cloth1, K.cloth2);
 
   // leaf mantle on the shoulders
   const sway = Math.sin(now * 0.002) * 0.08;
   for (const side of [-1, 1]) {
     for (let i = 0; i < 5; i++) {
-      ctx.fillStyle = ['#2f5d3a', '#3f7a47', '#244a31'][i % 3];
+      ctx.fillStyle = [K.mantle1, K.mantle2, K.mantle3][i % 3];
       ctx.beginPath();
       ctx.ellipse(-3 - i * 1.8, side * (rad * 0.62 + i * 1.7), 6.5, 2.7, side * (0.7 - i * 0.12) + sway, 0, TAU);
       ctx.fill();
@@ -985,51 +1129,51 @@ function drawOde(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
   }
 
   // hunter's bandolier with cowries and charm pouches
-  ctx.strokeStyle = '#5b3a22';
+  ctx.strokeStyle = K.leather;
   ctx.lineWidth = 4;
   ctx.beginPath();
   ctx.moveTo(-rad * 0.35, -rad * 0.82);
   ctx.lineTo(rad * 0.3, rad * 0.8);
   ctx.stroke();
-  ctx.fillStyle = '#f1e6c8';
+  ctx.fillStyle = K.bone;
   for (let i = 0; i < 5; i++) {
     const t = 0.1 + i * 0.2;
     ctx.beginPath();
     ctx.ellipse(-rad * 0.35 + rad * 0.65 * t, -rad * 0.82 + rad * 1.62 * t, 1.7, 1.2, 1.1, 0, TAU);
     ctx.fill();
   }
-  rect(ctx, rad * 0.05, rad * 0.35, 6, 5, '#3b2616', 1.5);
-  rect(ctx, -rad * 0.15, -rad * 0.15, 6, 5, '#3b2616', 1.5);
+  rect(ctx, rad * 0.05, rad * 0.35, 6, 5, K.leather2, 1.5);
+  rect(ctx, -rad * 0.15, -rad * 0.15, 6, 5, K.leather2, 1.5);
 
-  arm(ctx, 2, -rad * 0.86, rad * 1.3, -rad * 0.1, '#2f4d38', skin);
-  arm(ctx, 2, rad * 0.86, rad * 0.5, rad * 0.12, '#2f4d38', skin);
+  arm(ctx, 2, -rad * 0.86, rad * 1.3, -rad * 0.1, K.cloth1, skin);
+  arm(ctx, 2, rad * 0.86, rad * 0.5, rad * 0.12, K.cloth1, skin);
 
   // Ọfà Ọ̀ṣọ́ọ̀sì: long wooden-stock rifle, brass bands, emerald scope lens
-  rect(ctx, rad * 0.05 + recoil, -3.4, rad * 0.75, 6.8, '#6b4423', 2);
-  rect(ctx, rad * 0.75 + recoil, -2.7, rad * 0.6, 5.4, '#1f2933');
-  rect(ctx, rad * 1.3 + recoil, -1.6, rad * 0.95, 3.2, '#111827');
-  rect(ctx, rad * 1.55 + recoil, -2.3, 2, 4.6, '#c8923a');
-  rect(ctx, rad * 1.9 + recoil, -2.3, 2, 4.6, '#c8923a');
-  rect(ctx, rad * 0.9 + recoil, -5.6, rad * 0.55, 2.8, '#0f172a', 1);
-  ctx.fillStyle = '#34d399';
+  rect(ctx, rad * 0.05 + recoil, -3.4, rad * 0.75, 6.8, K.wood, 2);
+  rect(ctx, rad * 0.75 + recoil, -2.7, rad * 0.6, 5.4, K.metal1);
+  rect(ctx, rad * 1.3 + recoil, -1.6, rad * 0.95, 3.2, K.metal2);
+  rect(ctx, rad * 1.55 + recoil, -2.3, 2, 4.6, K.trim);
+  rect(ctx, rad * 1.9 + recoil, -2.3, 2, 4.6, K.trim);
+  rect(ctx, rad * 0.9 + recoil, -5.6, rad * 0.55, 2.8, K.metal3, 1);
+  ctx.fillStyle = K.glow;
   ctx.beginPath();
   ctx.arc(rad * 1.45 + recoil, -4.2, 1.6, 0, TAU);
   ctx.fill();
 
   head(ctx, 7.6, skin, shade);
   // abeti aja cap: dog-ear flaps and brass embroidery
-  rect(ctx, -3.5, -9.4, 7, 4.6, '#16301f', 2);
-  rect(ctx, -3.5, 4.8, 7, 4.6, '#16301f', 2);
-  ctx.fillStyle = '#1f3d2b';
+  rect(ctx, -3.5, -9.4, 7, 4.6, K.head2, 2);
+  rect(ctx, -3.5, 4.8, 7, 4.6, K.head2, 2);
+  ctx.fillStyle = K.head1;
   ctx.beginPath();
   ctx.arc(0.6, 0, 7.4, 0, TAU);
   ctx.fill();
-  ctx.strokeStyle = '#c8923a';
+  ctx.strokeStyle = K.trim;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.arc(0.6, 0, 5, 0, TAU);
   ctx.stroke();
-  ctx.fillStyle = '#c8923a';
+  ctx.fillStyle = K.trim;
   ctx.beginPath();
   ctx.arc(0.6, 0, 1.5, 0, TAU);
   ctx.fill();
@@ -1039,15 +1183,15 @@ function drawOde(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
 
 // ---- Alagbede: the blacksmith (shotgun) ----------------------------------
 
-function drawAlagbede(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
+function drawAlagbede(ctx: CanvasRenderingContext2D, o: OperativeOpts, K: SkinPalette): number {
   const { rad, recoil } = o;
-  const skin = '#4a2c1c';
-  const shade = '#2f1a10';
-  legs(ctx, rad, o.stride, '#2a2320', '#17110d');
-  torso(ctx, rad * 0.72, rad * 1.08, '#4a3526', '#241810');
+  const skin = K.skin;
+  const shade = K.skinShade;
+  legs(ctx, rad, o.stride, K.legs, K.boots);
+  torso(ctx, rad * 0.72, rad * 1.08, K.cloth1, K.cloth2);
 
   // leather apron straps
-  ctx.strokeStyle = '#1a110b';
+  ctx.strokeStyle = K.leather2;
   ctx.lineWidth = 3.4;
   for (const s of [-1, 1]) {
     ctx.beginPath();
@@ -1056,11 +1200,11 @@ function drawAlagbede(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
     ctx.stroke();
   }
 
-  arm(ctx, 2, -rad * 0.95, rad * 1.0, -rad * 0.22, '#4a2c1c', skin, 8.5);
-  arm(ctx, 2, rad * 0.95, rad * 0.45, rad * 0.2, '#4a2c1c', skin, 8.5);
+  arm(ctx, 2, -rad * 0.95, rad * 1.0, -rad * 0.22, K.skin, skin, 8.5);
+  arm(ctx, 2, rad * 0.95, rad * 0.45, rad * 0.2, K.skin, skin, 8.5);
   // iron wrist guards
   for (const [wx, wy] of [[rad * 0.82, -rad * 0.2], [rad * 0.38, rad * 0.18]]) {
-    ctx.fillStyle = '#6b7280';
+    ctx.fillStyle = K.iron3;
     ctx.beginPath();
     ctx.arc(wx, wy, 4.6, 0, TAU);
     ctx.fill();
@@ -1074,8 +1218,8 @@ function drawAlagbede(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
     const px = 1;
     const py = s * rad * 0.9;
     const g = ctx.createRadialGradient(px - 2, py - 2, 1, px, py, 8);
-    g.addColorStop(0, '#8b8f99');
-    g.addColorStop(1, '#3b3f48');
+    g.addColorStop(0, K.iron1);
+    g.addColorStop(1, K.iron2);
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(px, py, 7.4, 0, TAU);
@@ -1083,7 +1227,7 @@ function drawAlagbede(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
     ctx.strokeStyle = 'rgba(239,68,68,0.8)';
     ctx.lineWidth = 1.6;
     ctx.stroke();
-    ctx.fillStyle = '#d1d5db';
+    ctx.fillStyle = K.bone;
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * TAU + Math.PI / 4;
       ctx.beginPath();
@@ -1093,14 +1237,14 @@ function drawAlagbede(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
   }
 
   // Ibọn Ògún: heavy pump gun with a flared muzzle
-  rect(ctx, rad * 0.0 + recoil, -4.2, rad * 0.6, 8.4, '#5b3a22', 2);
-  rect(ctx, rad * 0.55 + recoil, -3.6, rad * 0.45, 7.2, '#27272a');
-  rect(ctx, rad * 0.95 + recoil, -5, rad * 0.45, 3.6, '#6b4423', 1.5); // forend
-  rect(ctx, rad * 0.95 + recoil, 1.4, rad * 0.45, 3.6, '#6b4423', 1.5);
-  rect(ctx, rad * 0.95 + recoil, -3.4, rad * 0.8, 2.8, '#111827');
-  rect(ctx, rad * 0.95 + recoil, 0.6, rad * 0.8, 2.8, '#111827');
-  rect(ctx, rad * 1.3 + recoil, -4.6, 2, 9.2, '#c8923a');
-  ctx.fillStyle = '#1f2937';
+  rect(ctx, rad * 0.0 + recoil, -4.2, rad * 0.6, 8.4, K.leather, 2);
+  rect(ctx, rad * 0.55 + recoil, -3.6, rad * 0.45, 7.2, K.metal1);
+  rect(ctx, rad * 0.95 + recoil, -5, rad * 0.45, 3.6, K.wood, 1.5);
+  rect(ctx, rad * 0.95 + recoil, 1.4, rad * 0.45, 3.6, K.wood, 1.5);
+  rect(ctx, rad * 0.95 + recoil, -3.4, rad * 0.8, 2.8, K.metal2);
+  rect(ctx, rad * 0.95 + recoil, 0.6, rad * 0.8, 2.8, K.metal2);
+  rect(ctx, rad * 1.3 + recoil, -4.6, 2, 9.2, K.trim);
+  ctx.fillStyle = K.metal3;
   ctx.beginPath();
   ctx.moveTo(rad * 1.7 + recoil, -2.6);
   ctx.lineTo(rad * 1.95 + recoil, -6);
@@ -1111,17 +1255,17 @@ function drawAlagbede(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
 
   head(ctx, 8, skin, shade);
   // shaved head, red-and-black headband tied at the back
-  ctx.strokeStyle = '#b91c1c';
+  ctx.strokeStyle = K.accent;
   ctx.lineWidth = 2.6;
   ctx.beginPath();
   ctx.arc(0.8, 0, 6.2, 0, TAU);
   ctx.stroke();
-  ctx.strokeStyle = '#0f0f12';
+  ctx.strokeStyle = K.accent2;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.arc(0.8, 0, 6.2, 0, TAU);
   ctx.stroke();
-  ctx.strokeStyle = '#b91c1c';
+  ctx.strokeStyle = K.accent;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(-5.5, 0.8);
@@ -1139,27 +1283,27 @@ function drawAlagbede(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
 
 // ---- Eso: imperial cavalry (assault) -------------------------------------
 
-function drawEso(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
+function drawEso(ctx: CanvasRenderingContext2D, o: OperativeOpts, K: SkinPalette): number {
   const { rad, recoil } = o;
-  const skin = '#7a4a30';
-  const shade = '#523020';
-  legs(ctx, rad, o.stride, '#1b2440', '#120d0a');
-  torso(ctx, rad * 0.64, rad * 1.0, '#26407a', '#121f45');
+  const skin = K.skin;
+  const shade = K.skinShade;
+  legs(ctx, rad, o.stride, K.legs, K.boots);
+  torso(ctx, rad * 0.64, rad * 1.0, K.cloth1, K.cloth2);
 
   // aso-oke strips running with the body, clipped to the torso
   ctx.save();
   torsoPath(ctx, rad * 0.64, rad * 1.0);
   ctx.clip();
-  const bands = ['#38bdf8', '#f1f5f9', '#38bdf8', '#be123c', '#38bdf8', '#f1f5f9', '#38bdf8'];
+  const bands = [K.accent, K.bone, K.accent, K.accent2, K.accent, K.bone, K.accent];
   bands.forEach((c, i) => {
     ctx.fillStyle = c;
-    ctx.globalAlpha = c === '#38bdf8' ? 0.5 : 0.7;
+    ctx.globalAlpha = c === K.accent ? 0.5 : 0.7;
     ctx.fillRect(-rad, -rad * 0.84 + i * rad * 0.28, rad * 2, 1.8);
   });
   ctx.restore();
 
   // chest harness
-  ctx.strokeStyle = '#e2e8f0';
+  ctx.strokeStyle = K.bone;
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(-rad * 0.4, -rad * 0.7);
@@ -1167,26 +1311,26 @@ function drawEso(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
   ctx.moveTo(-rad * 0.4, rad * 0.7);
   ctx.lineTo(rad * 0.35, -rad * 0.5);
   ctx.stroke();
-  rect(ctx, rad * 0.1, -rad * 0.2, 6, 8, '#0f172a', 1.5);
+  rect(ctx, rad * 0.1, -rad * 0.2, 6, 8, K.metal3, 1.5);
 
-  arm(ctx, 2, -rad * 0.86, rad * 1.1, -rad * 0.14, '#26407a', skin);
-  arm(ctx, 2, rad * 0.86, rad * 0.5, rad * 0.14, '#26407a', skin);
+  arm(ctx, 2, -rad * 0.86, rad * 1.1, -rad * 0.14, K.cloth1, skin);
+  arm(ctx, 2, rad * 0.86, rad * 0.5, rad * 0.14, K.cloth1, skin);
 
   // Àrá Ṣàngó: carbine with red-and-white thunder tape on the handguard
-  rect(ctx, rad * 0.05 + recoil, -3.4, rad * 0.6, 6.8, '#1f2937', 1.5);
-  rect(ctx, rad * 0.6 + recoil, -3, rad * 0.7, 6, '#111827');
-  rect(ctx, rad * 1.1 + recoil, -2.2, rad * 0.55, 4.4, '#374151');
+  rect(ctx, rad * 0.05 + recoil, -3.4, rad * 0.6, 6.8, K.metal1, 1.5);
+  rect(ctx, rad * 0.6 + recoil, -3, rad * 0.7, 6, K.metal2);
+  rect(ctx, rad * 1.1 + recoil, -2.2, rad * 0.55, 4.4, K.metal1);
   for (let i = 0; i < 4; i++) {
-    rect(ctx, rad * 1.1 + recoil + i * 5, -2.2, 2.5, 4.4, i % 2 ? '#f8fafc' : '#dc2626');
+    rect(ctx, rad * 1.1 + recoil + i * 5, -2.2, 2.5, 4.4, i % 2 ? K.bone : K.accent2);
   }
-  rect(ctx, rad * 1.6 + recoil, -1.6, rad * 0.3, 3.2, '#0b0f17');
-  rect(ctx, rad * 0.75 + recoil, -5.2, rad * 0.5, 2.4, '#0f172a', 1);
-  ctx.fillStyle = '#38bdf8';
+  rect(ctx, rad * 1.6 + recoil, -1.6, rad * 0.3, 3.2, K.metal2);
+  rect(ctx, rad * 0.75 + recoil, -5.2, rad * 0.5, 2.4, K.metal3, 1);
+  ctx.fillStyle = K.accent;
   ctx.beginPath();
   ctx.arc(rad * 1.2 + recoil, -4, 1.4, 0, TAU);
   ctx.fill();
   // beaded sling
-  ctx.fillStyle = '#e7c27a';
+  ctx.fillStyle = K.trim;
   for (let i = 0; i < 4; i++) {
     ctx.beginPath();
     ctx.arc(rad * 0.15 + i * 4, -rad * 0.95 + i * 1.2, 1.4, 0, TAU);
@@ -1195,15 +1339,15 @@ function drawEso(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
 
   head(ctx, 7.4, skin, shade);
   // fila cap folded to one side
-  ctx.fillStyle = '#1e3a8a';
+  ctx.fillStyle = K.head1;
   ctx.beginPath();
   ctx.ellipse(-0.4, 1.4, 7.4, 8.4, 0.25, 0, TAU);
   ctx.fill();
-  ctx.fillStyle = '#2d4fb0';
+  ctx.fillStyle = K.head2;
   ctx.beginPath();
   ctx.ellipse(-1.2, 4.6, 5.4, 4.2, 0.4, 0, TAU);
   ctx.fill();
-  ctx.strokeStyle = '#38bdf8';
+  ctx.strokeStyle = K.accent;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.ellipse(-0.4, 1.4, 5, 5.9, 0.25, 0, TAU);
@@ -1219,12 +1363,12 @@ function drawEso(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
 
 // ---- Omo Oya: child of the storm (marksman) ------------------------------
 
-function drawOmoOya(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
+function drawOmoOya(ctx: CanvasRenderingContext2D, o: OperativeOpts, K: SkinPalette): number {
   const { rad, recoil, now } = o;
-  const skin = '#8a5636';
-  const shade = '#5b3822';
-  legs(ctx, rad, o.stride, '#3a1220', '#1a0d0a');
-  torso(ctx, rad * 0.62, rad * 0.98, '#6b1a2e', '#33091a');
+  const skin = K.skin;
+  const shade = K.skinShade;
+  legs(ctx, rad, o.stride, K.legs, K.boots);
+  torso(ctx, rad * 0.62, rad * 0.98, K.cloth1, K.cloth2);
 
   // shoulder wrap and amber plates
   ctx.fillStyle = 'rgba(159,18,57,0.55)';
@@ -1242,44 +1386,44 @@ function drawOmoOya(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
   for (const s of [-1, 1]) {
     const py = s * rad * 0.9;
     const g = ctx.createRadialGradient(0, py - 2, 1, 1, py, 9);
-    g.addColorStop(0, '#fbbf24');
-    g.addColorStop(1, '#92560a');
+    g.addColorStop(0, K.trim);
+    g.addColorStop(1, K.trim2);
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(1, py, 7.8, 0, TAU);
     ctx.fill();
-    ctx.strokeStyle = '#2b1204';
+    ctx.strokeStyle = K.leather2;
     ctx.lineWidth = 1.2;
     ctx.stroke();
     // buffalo-horn crescents
-    ctx.strokeStyle = '#f5e6c8';
+    ctx.strokeStyle = K.bone;
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.arc(-1, py + s * 4, 6, s > 0 ? -0.3 : Math.PI - 1.2, s > 0 ? 1.2 : Math.PI + 0.3);
     ctx.stroke();
   }
 
-  arm(ctx, 2, -rad * 0.86, rad * 1.4, -rad * 0.08, '#6b1a2e', skin);
-  arm(ctx, 2, rad * 0.86, rad * 0.55, rad * 0.12, '#6b1a2e', skin);
+  arm(ctx, 2, -rad * 0.86, rad * 1.4, -rad * 0.08, K.cloth1, skin);
+  arm(ctx, 2, rad * 0.86, rad * 0.55, rad * 0.12, K.cloth1, skin);
 
   // Ìjì Ọya: slim marksman rifle with storm-coloured cloth ties streaming from the muzzle
-  rect(ctx, rad * 0.05 + recoil, -3.2, rad * 0.7, 6.4, '#5b3a22', 2);
-  rect(ctx, rad * 0.7 + recoil, -2.6, rad * 0.6, 5.2, '#1f2933');
-  rect(ctx, rad * 1.25 + recoil, -1.5, rad * 0.8, 3, '#0f172a');
-  rect(ctx, rad * 1.0 + recoil, -5.2, rad * 0.6, 2.6, '#0f172a', 1);
-  ctx.fillStyle = '#f59e0b';
+  rect(ctx, rad * 0.05 + recoil, -3.2, rad * 0.7, 6.4, K.wood, 2);
+  rect(ctx, rad * 0.7 + recoil, -2.6, rad * 0.6, 5.2, K.metal1);
+  rect(ctx, rad * 1.25 + recoil, -1.5, rad * 0.8, 3, K.metal2);
+  rect(ctx, rad * 1.0 + recoil, -5.2, rad * 0.6, 2.6, K.metal2, 1);
+  ctx.fillStyle = K.glow;
   ctx.beginPath();
   ctx.arc(rad * 1.55 + recoil, -3.9, 1.5, 0, TAU);
   ctx.fill();
   const flutter = Math.sin(now * 0.012) * 2.6;
   ctx.lineCap = 'round';
   ctx.lineWidth = 2.4;
-  ctx.strokeStyle = '#9f1239';
+  ctx.strokeStyle = K.accent;
   ctx.beginPath();
   ctx.moveTo(rad * 1.85 + recoil, -1);
   ctx.quadraticCurveTo(rad * 1.5 + recoil, -6 + flutter, rad * 1.15 + recoil, -7 + flutter * 1.4);
   ctx.stroke();
-  ctx.strokeStyle = '#7e22ce';
+  ctx.strokeStyle = K.accent2;
   ctx.beginPath();
   ctx.moveTo(rad * 1.85 + recoil, 1);
   ctx.quadraticCurveTo(rad * 1.5 + recoil, 6 - flutter, rad * 1.15 + recoil, 7 - flutter * 1.4);
@@ -1289,8 +1433,8 @@ function drawOmoOya(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
   head(ctx, 7.4, skin, shade);
   // gele: a wide folded headwrap that leaves the face edge showing
   const g = ctx.createRadialGradient(-5, -4, 1, -3, 0, 13);
-  g.addColorStop(0, '#be185d');
-  g.addColorStop(1, '#581c87');
+  g.addColorStop(0, K.head1);
+  g.addColorStop(1, K.head2);
   ctx.fillStyle = g;
   ctx.beginPath();
   ctx.ellipse(-3.2, 0, 9.6, 11.2, 0, 0, TAU);
@@ -1303,7 +1447,7 @@ function drawOmoOya(ctx: CanvasRenderingContext2D, o: OperativeOpts): number {
     ctx.quadraticCurveTo(-3, i * 4.4 + 3, 6, i * 3.8);
     ctx.stroke();
   }
-  ctx.strokeStyle = '#f59e0b';
+  ctx.strokeStyle = K.glow;
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.ellipse(-3.2, 0, 9.6, 11.2, 0, 0, TAU);

@@ -3,17 +3,11 @@ import { GameMode, LeaderboardData, MapId, MatchProgressionSummary, PlayerState 
 import {
   MAP_OPTIONS,
   applyLocalMatchProgression,
-  getCosmeticDef,
-  getRankTier,
-  levelProgress,
-  rankForLevel,
-  MAX_LEVEL,
 } from '../game/loadoutData';
 import { SoloMatchSummary } from '../game/soloEngine';
-import { Trophy, MapPin, Coins, CheckCircle2, RefreshCw, Play, Home, Swords, Lock, Sparkles } from 'lucide-react';
+import { Trophy, MapPin, Coins, CheckCircle2, RefreshCw, Play, Home, Swords, Lock } from 'lucide-react';
 import { sounds } from '../game/audio';
-import * as juiceAudio from '../game/juiceAudio';
-import { RankInsignia } from './RankInsignia';
+import { PostMatchProgression } from './PostMatchProgression';
 
 interface MatchEndVoteModalProps {
   localPlayer: PlayerState | null;
@@ -32,10 +26,6 @@ interface MatchEndVoteModalProps {
 
 const CSS = `
 @keyframes bkFadeUp{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
-@keyframes bkShimmer{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
-@keyframes bkRankPop{0%{transform:scale(.2) rotate(-12deg);opacity:0}60%{transform:scale(1.15) rotate(2deg);opacity:1}100%{transform:scale(1) rotate(0)}}
-@keyframes bkRays{to{transform:rotate(360deg)}}
-@keyframes bkPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.18)}}
 .bk-up{opacity:0;animation:bkFadeUp .4s ease-out forwards}
 `;
 
@@ -86,68 +76,20 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [summary]);
 
-  // ── XP bar animation ──
-  const [t, setT] = useState(0);
-  const [done, setDone] = useState(false);
-  const skipRef = useRef(false);
-  useEffect(() => {
-    if (!prog) return;
-    setT(0);
-    setDone(false);
-    skipRef.current = false;
-    let raf = 0;
-    const delay = 500;
-    const dur = Math.min(3200, 1300 + prog.xpEarned * 3);
-    const t0 = performance.now();
-    const step = (now: number) => {
-      const p = Math.max(0, Math.min(1, (now - t0 - delay) / dur));
-      if (p >= 1 || skipRef.current) {
-        setT(1);
-        setDone(true);
-        return;
-      }
-      setT(1 - Math.pow(1 - p, 3));
-      raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [prog]);
-
-  const xpNow = prog ? prog.xpBefore + (prog.xpAfter - prog.xpBefore) * t : 0;
-  const lp = levelProgress(xpNow);
-  const shownRank = rankForLevel(lp.level);
-
-  const lastLevelRef = useRef<number | null>(null);
-  const [levelPulse, setLevelPulse] = useState(0);
-  useEffect(() => {
-    if (!prog) return;
-    if (lastLevelRef.current !== null && lp.level > lastLevelRef.current) {
-      juiceAudio.playLevelUp();
-      setLevelPulse((n) => n + 1);
-    }
-    lastLevelRef.current = lp.level;
-  }, [lp.level, prog]);
-
-  const [showRankUp, setShowRankUp] = useState(false);
-  useEffect(() => {
-    if (done && prog?.rankedUp) {
-      setShowRankUp(true);
-      juiceAudio.playRankUp();
-    }
-  }, [done, prog]);
-
   // ── Coin payout breakdown (engine total + our bonuses) ──
-  const killCoins = Math.min(coinsAwarded, kills * 10);
-  const assistCoins = Math.min(coinsAwarded - killCoins, assists * 5);
+  const killCoins = Math.min(coinsAwarded, kills * 12);
+  const assistCoins = Math.min(coinsAwarded - killCoins, assists * 6);
   const otherCoins = Math.max(0, coinsAwarded - killCoins - assistCoins);
   const coinLines = [
     { id: 'kills', label: `Eliminations ×${kills}`, amount: killCoins },
     { id: 'assists', label: `Assists ×${assists}`, amount: assistCoins },
-    { id: 'other', label: isVictory ? 'Victory & objectives' : 'Match payout', amount: otherCoins },
+    { id: 'other', label: isVictory ? 'Victory bonus' : 'Participation', amount: otherCoins },
     ...(prog?.coinsBonusLines ?? []),
   ].filter((l) => l.amount > 0);
   const totalCoins = coinsAwarded + (prog?.coinsBonus ?? 0);
-  const newRank = prog ? getRankTier(prog.rankAfter) : null;
+  const headshots = summary?.headshots ?? 0;
+  const clutchKills = summary?.clutchKills ?? 0;
+  const bestStreak = summary?.bestStreak ?? 0;
 
   return (
     <div id="match-end-vote-modal" className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 overflow-y-auto touch-pan-y overscroll-contain font-sans animate-fade-in" style={{ WebkitOverflowScrolling: 'touch' }}>
@@ -187,58 +129,30 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
           <div className="bg-amber-950/50 border border-amber-500/40 rounded-xl p-3 text-center col-span-2 sm:col-span-1"><span className="text-[9px] uppercase text-amber-300 flex items-center justify-center gap-1"><Coins className="w-3 h-3" /> Coins</span><span className="text-xl font-black text-amber-400">+{totalCoins}</span></div>
         </div>
 
+        {(headshots > 0 || clutchKills > 0 || bestStreak > 0) && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono text-slate-300 mb-4 tabular-nums">
+            {headshots > 0 && <span>Headshots: <strong className="text-amber-300">{headshots}</strong></span>}
+            {clutchKills > 0 && <span>Clutch Kills: <strong className="text-rose-300">{clutchKills}</strong></span>}
+            {bestStreak > 0 && <span>Best Streak: <strong className="text-emerald-300">{bestStreak}x</strong></span>}
+          </div>
+        )}
+
         {/* XP + rank progression */}
         {prog && (
-          <div className="bg-slate-900/60 border border-slate-800 rounded-xl p-4 mb-5 font-mono" onClick={() => { skipRef.current = true; }}>
-            <div className="flex items-center gap-4">
-              <div key={levelPulse} style={levelPulse ? { animation: 'bkPulse .5s ease-out' } : undefined}>
-                <RankInsignia tier={shownRank.id} size={72} />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="truncate">
-                    <span className="text-base font-black uppercase" style={{ color: shownRank.color }}>{shownRank.name}</span>
-                    <span className="text-[10px] text-slate-500 ml-2 uppercase">{shownRank.english}</span>
-                  </div>
-                  <span className="text-sm font-black text-white shrink-0">LV {lp.level}</span>
-                </div>
-                <div className="relative h-3 bg-slate-800 rounded-full overflow-hidden mt-2">
-                  <div className="h-full rounded-full" style={{ width: `${lp.frac * 100}%`, background: `linear-gradient(90deg, ${shownRank.color}, #fbbf24)` }} />
-                  {!done && <div className="absolute inset-y-0 w-1/3 bg-white/25 blur-sm" style={{ animation: 'bkShimmer 1.1s linear infinite' }} />}
-                </div>
-                <div className="flex justify-between text-[10px] text-slate-400 mt-1">
-                  <span>{lp.level >= MAX_LEVEL ? 'MAX LEVEL' : `${Math.floor(lp.into)} / ${lp.needed} XP`}</span>
-                  <span className="text-sky-300 font-bold">+{Math.round(prog.xpEarned * t)} XP</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-[11px]">
-              {prog.xpBreakdown.map((l, i) => (
-                <div key={l.id} className="bk-up flex justify-between items-baseline border-b border-slate-800/60 py-0.5" style={{ animationDelay: `${300 + i * 110}ms` }} onAnimationStart={() => i < 8 && juiceAudio.playXpTick(i)}>
-                  <span className="text-slate-300 truncate">{l.label}{l.yoruba && <span className="text-amber-500/70 italic ml-1.5 text-[10px]">{l.yoruba}</span>}</span>
-                  <span className="text-sky-300 font-bold tabular-nums">+{l.amount}</span>
-                </div>
-              ))}
-            </div>
-
-            {(prog.newUnlocks.length > 0 || prog.questsCompleted.length > 0) && done && (
-              <div className="mt-3 flex flex-wrap gap-1.5 bk-up">
-                {prog.newUnlocks.map((id) => (
-                  <span key={id} className="text-[10px] font-bold uppercase px-2 py-1 rounded bg-violet-950/60 border border-violet-600/50 text-violet-200 flex items-center gap-1"><Sparkles className="w-3 h-3" />Unlocked: {getCosmeticDef(id)?.name ?? id}</span>
-                ))}
-                {prog.questsCompleted.length > 0 && (
-                  <span className="text-[10px] font-bold uppercase px-2 py-1 rounded bg-amber-950/60 border border-amber-600/50 text-amber-200">{prog.questsCompleted.length} mission{prog.questsCompleted.length > 1 ? 's' : ''} ready to claim (ÌṢẸ́)</span>
-                )}
-              </div>
-            )}
-          </div>
+          <PostMatchProgression
+            xpBefore={prog.xpBefore}
+            xpGained={prog.xpEarned}
+            breakdown={prog.xpBreakdown}
+            unlockedCosmetics={prog.newUnlocks}
+            questsCompleted={prog.questsCompleted}
+            className="mb-5"
+          />
         )}
 
         {/* Coin payout */}
         {coinLines.length > 0 && (
           <div className="bg-amber-950/20 border border-amber-500/30 rounded-xl p-4 mb-5 font-mono text-[11px]">
-            <div className="text-[10px] uppercase tracking-widest text-amber-400 font-bold mb-1.5 flex items-center gap-1.5"><Coins className="w-3.5 h-3.5" />Payout</div>
+            <div className="text-[10px] uppercase tracking-widest text-amber-400 font-bold mb-1.5 flex items-center gap-1.5"><Coins className="w-3.5 h-3.5" />Match Credits</div>
             {coinLines.map((l, i) => (
               <div key={l.id} className="bk-up flex justify-between py-0.5" style={{ animationDelay: `${600 + i * 130}ms` }}>
                 <span className="text-slate-300">{l.label}</span>
@@ -311,30 +225,6 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Rank-up celebration */}
-      {showRankUp && newRank && (
-        <div className="fixed inset-0 z-[60] bg-black/90 flex flex-col items-center justify-center text-center px-6 font-mono" onClick={() => setShowRankUp(false)}>
-          <div className="relative flex items-center justify-center">
-            <div className="absolute w-[420px] h-[420px] rounded-full opacity-40" style={{ background: `conic-gradient(from 0deg, transparent, ${newRank.color}, transparent, ${newRank.color}, transparent, ${newRank.color}, transparent)`, animation: 'bkRays 12s linear infinite', filter: 'blur(18px)' }} />
-            <div style={{ animation: 'bkRankPop .9s cubic-bezier(.2,1.2,.3,1) forwards' }}>
-              <RankInsignia tier={newRank.id} size={190} />
-            </div>
-          </div>
-          <div className="mt-8 bk-up" style={{ animationDelay: '500ms' }}>
-            <div className="text-xs tracking-[0.4em] text-amber-400 font-bold">ÌGBÉGA · PROMOTION</div>
-            <h2 className="text-4xl sm:text-5xl font-black italic uppercase mt-2" style={{ color: newRank.color, textShadow: `0 0 30px ${newRank.glow}` }}>{newRank.name}</h2>
-            <div className="text-sm text-slate-300 mt-1 uppercase tracking-widest">{newRank.english} · {newRank.oduName}</div>
-            <p className="text-xs text-slate-400 mt-3 max-w-sm mx-auto italic">{newRank.blurb}</p>
-            {prog && prog.newUnlocks.length > 0 && (
-              <div className="mt-4 flex flex-wrap gap-1.5 justify-center">
-                {prog.newUnlocks.map((id) => <span key={id} className="text-[10px] font-bold uppercase px-2 py-1 rounded bg-violet-950/60 border border-violet-600/50 text-violet-200">{getCosmeticDef(id)?.name ?? id}</span>)}
-              </div>
-            )}
-            <button className="mt-6 px-8 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider cursor-pointer">Continue</button>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

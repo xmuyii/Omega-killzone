@@ -43,6 +43,10 @@ export const MiniMap: React.FC<MiniMapProps> = ({
     const render = () => {
       const now = Date.now();
       const size = canvas.width; // 200px or 240px
+      if (!Number.isFinite(size) || size <= 0) {
+        animId = requestAnimationFrame(render);
+        return;
+      }
       const center = size / 2;
 
       ctx.clearRect(0, 0, size, size);
@@ -110,16 +114,20 @@ export const MiniMap: React.FC<MiniMapProps> = ({
 
       // Draw Sound Echoes (Acoustic ripples)
       for (const echo of soundEchoes) {
-        if (now - echo.timestamp > 1500) continue;
-        const ageRatio = (now - echo.timestamp) / 1500;
+        const rawElapsed = now - echo.timestamp;
+        if (!Number.isFinite(rawElapsed) || rawElapsed > 1500) continue;
+        const ageRatio = Math.max(0, Math.min(1, rawElapsed / 1500));
+        const baseRadius = Number.isFinite(echo.radius) && echo.radius > 0 ? echo.radius : 50;
+        const arcRadius = Math.max(1, (baseRadius * 0.15 + ageRatio * 18) * (isFullMap ? 0.3 : 1));
         const ex = echo.x * scale + offsetX;
         const ey = echo.y * scale + offsetY;
+        if (!Number.isFinite(ex) || !Number.isFinite(ey) || !Number.isFinite(arcRadius)) continue;
 
         ctx.save();
-        ctx.strokeStyle = `rgba(245, 158, 11, ${0.8 * (1 - ageRatio)})`;
+        ctx.strokeStyle = `rgba(245, 158, 11, ${Math.max(0, 0.8 * (1 - ageRatio))})`;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(ex, ey, (echo.radius * 0.15 + ageRatio * 18) * (isFullMap ? 0.3 : 1), 0, Math.PI * 2);
+        ctx.arc(ex, ey, arcRadius, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
       }
@@ -209,24 +217,24 @@ export const MiniMap: React.FC<MiniMapProps> = ({
         ctx.save();
         if (other.hasBounty) {
           // HIGH-VALUE BOUNTY TARGET BLIP (Flashing Gold Skull / Crown)
-          const pulse = Math.sin(now * 0.012) * 0.3 + 0.8;
+          const pulse = Math.max(0.2, Math.sin(now * 0.012) * 0.3 + 0.8);
           // Outer halo ring
           ctx.strokeStyle = 'rgba(245, 158, 11, 0.4)';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(px, py, 9 * pulse, 0, Math.PI * 2);
+          ctx.arc(px, py, Math.max(1, 9 * pulse), 0, Math.PI * 2);
           ctx.stroke();
 
           ctx.fillStyle = '#f59e0b';
           ctx.beginPath();
-          ctx.arc(px, py, 5.5 * pulse, 0, Math.PI * 2);
+          ctx.arc(px, py, Math.max(1, 5.5 * pulse), 0, Math.PI * 2);
           ctx.fill();
 
           // Golden target ring
           ctx.strokeStyle = '#fbbf24';
           ctx.lineWidth = 1.5;
           ctx.beginPath();
-          ctx.arc(px, py, 8.5 * pulse, 0, Math.PI * 2);
+          ctx.arc(px, py, Math.max(1, 8.5 * pulse), 0, Math.PI * 2);
           ctx.stroke();
 
           // Heading line
@@ -252,10 +260,10 @@ export const MiniMap: React.FC<MiniMapProps> = ({
           ctx.stroke();
         } else {
           // Enemy: Pulsing Crimson Threat Blip
-          const pulse = Math.sin(now * 0.01 + other.x) * 0.2 + 0.8;
+          const pulse = Math.max(0.2, Math.sin(now * 0.01 + other.x) * 0.2 + 0.8);
           ctx.fillStyle = other.isShooting ? '#f59e0b' : '#ef4444';
           ctx.beginPath();
-          ctx.arc(px, py, 4 * pulse, 0, Math.PI * 2);
+          ctx.arc(px, py, Math.max(1, 4 * pulse), 0, Math.PI * 2);
           ctx.fill();
 
           // Heading line

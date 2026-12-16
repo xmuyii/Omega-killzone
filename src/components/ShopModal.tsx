@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { WeaponId, EffectId, EquippedCosmetics, ProgressionState, CosmeticSlot } from '../types/game';
+import { LegalDocTab, LEGAL_CONFIG } from '../config/legal';
 import {
   CUSTOM_WEAPONS,
   SPECIAL_EFFECTS,
@@ -37,6 +38,7 @@ interface ShopModalProps {
   onTurretBuy?: (newCount: number) => void;
   /** Fired whenever a cosmetic (skin/trail/camo/emblem) is bought or equipped. */
   onCosmeticChange?: (equipped: EquippedCosmetics, state: ProgressionState) => void;
+  onOpenLegal?: (tab: LegalDocTab) => void;
 }
 
 type ShopTab = 'weapons' | 'effects' | 'turrets' | 'skins' | 'trails' | 'camos' | 'emblems';
@@ -76,7 +78,7 @@ const CosmeticPreview: React.FC<{ def: CosmeticDef }> = ({ def }) => {
   );
 };
 
-export const ShopModal: React.FC<ShopModalProps> = ({ onClose, onEquipChange, onTurretBuy, onCosmeticChange }) => {
+export const ShopModal: React.FC<ShopModalProps> = ({ onClose, onEquipChange, onTurretBuy, onCosmeticChange, onOpenLegal }) => {
   const [coins, setCoins] = useState<number>(getPlayerCoins());
   const [unlockedWeapons, setUnlockedWeapons] = useState<WeaponId[]>(getUnlockedWeapons());
   const [unlockedEffects, setUnlockedEffects] = useState<EffectId[]>(getUnlockedEffects());
@@ -276,7 +278,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({ onClose, onEquipChange, on
             <div className="bg-[#0b1020] border border-amber-500/40 px-3.5 py-2 rounded-xl flex items-center gap-2 shadow-inner">
               <Coins className="w-5 h-5 text-amber-400 animate-pulse" />
               <div>
-                <span className="text-[9px] font-mono text-slate-400 uppercase tracking-wider block leading-none">Operative Funds</span>
+                <span className="text-[9px] font-mono text-slate-400 uppercase tracking-wider block leading-none">In-Game Credits</span>
                 <span className="text-lg font-black font-mono text-amber-400 tabular-nums">{coins.toLocaleString()}</span>
               </div>
             </div>
@@ -473,9 +475,21 @@ export const ShopModal: React.FC<ShopModalProps> = ({ onClose, onEquipChange, on
           </div>
         )}
 
-        <div className="mt-5 pt-3 border-t border-slate-800 flex flex-col sm:flex-row items-center justify-between text-xs font-mono text-slate-400 gap-2">
-          <div className="flex items-center gap-2"><Award className="w-4 h-4 text-amber-400" /><span>Coins: kills (+10), assists (+5), wins, level-ups and missions. Skins, trails &amp; emblems also unlock by rank.</span></div>
-          <button onClick={onClose} className="w-full sm:w-auto px-5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-lg border border-slate-700 transition-all cursor-pointer">Done</button>
+        <div className="mt-5 pt-3 border-t border-slate-800 space-y-2 text-xs font-mono text-slate-400">
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
+            <div className="flex items-center gap-2"><Award className="w-4 h-4 text-amber-400 shrink-0" /><span>Earn in-game credits via kills (+12), assists (+6), wins, level-ups &amp; missions. Skins, trails &amp; emblems also unlock by rank.</span></div>
+            <button onClick={onClose} className="w-full sm:w-auto px-5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-lg border border-slate-700 transition-all cursor-pointer shrink-0">Done</button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+            <span>{LEGAL_CONFIG.complianceDisclosure}</span>
+            {onOpenLegal && (
+              <span className="flex items-center gap-2 text-slate-300 shrink-0">
+                <button type="button" onClick={() => onOpenLegal('terms')} className="hover:text-amber-400 underline underline-offset-2 cursor-pointer">Terms</button>
+                <span aria-hidden="true">·</span>
+                <button type="button" onClick={() => onOpenLegal('refunds')} className="hover:text-amber-400 underline underline-offset-2 cursor-pointer">Refund Policy</button>
+              </span>
+            )}
+          </div>
         </div>
       </div>
     </div>

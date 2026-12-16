@@ -15,8 +15,6 @@ import {
   PlayerState,
   SafeZoneState,
   SoundEcho,
-  StreakEvent,
-  StreakType,
   TeamId,
   Turret,
   Wall,
@@ -28,6 +26,21 @@ import { CUSTOM_WEAPONS, SPECIAL_EFFECTS, TURRET_CONFIG } from '../src/game/load
 import { resolveWallCollision, hasLineOfSight, angleDiff } from '../src/game/raycast';
 import { resolveSectorMmoInfo } from '../src/game/sectorData';
 import { selectTacticalSpawn } from '../src/game/spawnUtils';
+import {
+  ScoreTracker,
+  HEADSHOT_RADIUS,
+  HEADSHOT_DAMAGE_MULT,
+  HEADSHOT_MIN_DAMAGE,
+  closestApproach,
+  firstWallHit,
+} from '../src/game/combat';
+import {
+  isValidSkinId,
+  isValidTrailId,
+  defaultSkinId,
+  skinArchetypeForHero,
+  randomBotSkin,
+} from '../src/game/progression';
 
 const WAITING_LIST_DURATION_MS = 60_000; // 1 minute waiting list window
 const MAX_ROOM_PLAYERS = 6;
@@ -62,6 +75,8 @@ export interface WaitingOperative {
   weaponId: WeaponId;
   effectId: EffectId;
   turretCount: number;
+  skinId?: string;
+  trailId?: string;
   joinedAt: number;
 }
 
@@ -101,8 +116,7 @@ class SharedMatchRoom {
   private nextBotAiTick: number = 0;
   private matchStartedAt: number = 0;
   private matchDurationMs: number;
-  private damageHistory: Record<string, Record<string, { damage: number; timestamp: number }>> = {};
-  private playerKillStreaks: Record<string, { lifeStreak: number; multiKill: number; lastKillTime: number }> = {};
+  private scoring = new ScoreTracker();
   private boostExpirations: Record<string, { speedEndsAt?: number; damageEndsAt?: number }> = {};
   private pendingExplosions: Array<{
     x: number;
@@ -112,7 +126,6 @@ class SharedMatchRoom {
     attackerId: string;
     detonateAt: number;
   }> = [];
-  private matchTotalKills: number = 0;
   private lastWaitBroadcastAt: number = 0;
 
   constructor(id: string, gameMode: GameMode, mapId: MapId) {
@@ -250,11 +263,9 @@ class SharedMatchRoom {
     this.players = {};
     this.botIds.clear();
     this.nextShootTimes = {};
-    this.damageHistory = {};
-    this.playerKillStreaks = {};
+    this.scoring.reset();
     this.boostExpirations = {};
     this.pendingExplosions = [];
-    this.matchTotalKills = 0;
 
     if (this.gameMode === 'br') {
       this.safeZone = {
@@ -353,6 +364,10 @@ class SharedMatchRoom {
       damageMultiplier: 1,
       weaponId: op.weaponId,
       effectId: op.effectId,
+      skinId: isValidSkinId(op.skinId, skinArchetypeForHero(hero.id))
+        ? op.skinId
+        : defaultSkinId(skinArchetypeForHero(hero.id)),
+      trailId: isValidTrailId(op.trailId) ? op.trailId : 'none',
       turretInventory: op.turretCount,
       grenadeInventory: 2,
       isUsingPistol: false,
@@ -420,6 +435,8 @@ class SharedMatchRoom {
         isInBush: false,
         speedMultiplier: 1,
         damageMultiplier: 1,
+        skinId: randomBotSkin(hId),
+        trailId: 'none',
       };
     }
   }
@@ -882,67 +899,97 @@ class SharedMatchRoom {
   private updateBullets(dt: number) {
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
+      const px = b.x;
+      const py = b.y;
       const stepX = b.vx * dt;
       const stepY = b.vy * dt;
       b.x += stepX;
       b.y += stepY;
       b.distanceTraveled += Math.hypot(stepX, stepY);
 
-      if (b.distanceTraveled >= b.maxDistance) {
-        this.bullets.splice(i, 1);
-        continue;
-      }
+      const shooter = this.players[b.shooterId];
+      const tWall = firstWallHit(px, py, b.x, b.y, this.walls);
+      let hitT = Number.POSITIVE_INFINITY;
+      let hitTurretIdx = -1;
+      let hitPlayer: PlayerState | null = null;
+      let lateral = 0;
 
-      const hitWall = this.walls.some(
-        (w) => b.x >= w.x && b.x <= w.x + w.width && b.y >= w.y && b.y <= w.y + w.height
-      );
-      if (hitWall) {
-        this.bullets.splice(i, 1);
-        continue;
-      }
-
-      let hitTarget = false;
       for (let tIdx = this.turrets.length - 1; tIdx >= 0; tIdx--) {
         const t = this.turrets[tIdx];
         if (t.ownerId === b.shooterId) continue;
-        const shooter = this.players[b.shooterId];
         if (this.gameMode === 'tdm' && shooter?.team && t.team === shooter.team) continue;
-        if (Math.hypot(t.x - b.x, t.y - b.y) <= 26) {
-          hitTarget = true;
-          t.hp -= b.damage;
-          if (t.hp <= 0) {
-            this.detonateExplosion(t.x, t.y, 70, 50, b.shooterId);
-            this.turrets.splice(tIdx, 1);
-          }
-          break;
+        const c = closestApproach(px, py, b.x, b.y, t.x, t.y);
+        if (c.dist <= 26 && c.t < hitT) {
+          hitT = c.t;
+          hitTurretIdx = tIdx;
+          hitPlayer = null;
         }
       }
-      if (hitTarget) {
+
+      for (const pId in this.players) {
+        const p = this.players[pId];
+        if (!p.isAlive || p.id === b.shooterId) continue;
+        if (this.gameMode === 'tdm' && shooter?.team && p.team === shooter.team) continue;
+        const c = closestApproach(px, py, b.x, b.y, p.x, p.y);
+        if (c.dist <= MAP_CONFIG.playerRadius + 4 && c.t < hitT) {
+          hitT = c.t;
+          hitTurretIdx = -1;
+          hitPlayer = p;
+          lateral = c.dist;
+        }
+      }
+
+      if (tWall !== Number.POSITIVE_INFINITY && tWall <= hitT) {
         this.bullets.splice(i, 1);
         continue;
       }
 
-      let hitPlayer = false;
-      for (const pId in this.players) {
-        const p = this.players[pId];
-        if (!p.isAlive || p.id === b.shooterId) continue;
-        const shooter = this.players[b.shooterId];
-        if (this.gameMode === 'tdm' && shooter?.team && p.team === shooter.team) continue;
-
-        if (Math.hypot(p.x - b.x, p.y - b.y) <= MAP_CONFIG.playerRadius + 4) {
-          if (p.abilityActive?.type === 'shield') {
-            const bulletAngle = Math.atan2(b.vy, b.vx);
-            if (Math.abs(angleDiff(bulletAngle + Math.PI, p.angle)) < Math.PI * 0.35) {
-              hitPlayer = true;
-              break;
-            }
-          }
-          hitPlayer = true;
-          this.damagePlayer(p, b.damage, b.shooterId);
-          break;
-        }
+      if (hitT !== Number.POSITIVE_INFINITY) {
+        b.x = px + stepX * hitT;
+        b.y = py + stepY * hitT;
       }
-      if (hitPlayer) this.bullets.splice(i, 1);
+
+      if (hitTurretIdx >= 0) {
+        const t = this.turrets[hitTurretIdx];
+        t.hp -= b.damage;
+        if (t.hp <= 0) {
+          this.detonateExplosion(t.x, t.y, 70, 50, b.shooterId);
+          this.turrets.splice(hitTurretIdx, 1);
+        }
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
+      if (hitPlayer) {
+        const target: PlayerState = hitPlayer;
+        if (target.abilityActive?.type === 'shield') {
+          const bulletAngle = Math.atan2(b.vy, b.vx);
+          if (Math.abs(angleDiff(bulletAngle + Math.PI, target.angle)) < Math.PI * 0.35) {
+            this.broadcast({ type: 'shield_fx', victimId: target.id, x: b.x, y: b.y });
+            this.bullets.splice(i, 1);
+            continue;
+          }
+        }
+        const isHeadshot =
+          !b.id.startsWith('tb-') &&
+          b.damage >= HEADSHOT_MIN_DAMAGE &&
+          lateral <= HEADSHOT_RADIUS;
+        if (isHeadshot) {
+          this.scoring.recordHeadshot(b.shooterId);
+        }
+        this.damagePlayer(
+          target,
+          isHeadshot ? b.damage * HEADSHOT_DAMAGE_MULT : b.damage,
+          b.shooterId,
+          isHeadshot
+        );
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
+      if (b.distanceTraveled >= b.maxDistance) {
+        this.bullets.splice(i, 1);
+      }
     }
   }
 
@@ -958,40 +1005,53 @@ class SharedMatchRoom {
     }
   }
 
-  private damagePlayer(victim: PlayerState, rawDamage: number, attackerId: string) {
+  private damagePlayer(
+    victim: PlayerState,
+    rawDamage: number,
+    attackerId: string,
+    isHeadshot: boolean = false
+  ) {
     if (!victim.isAlive || victim.id === attackerId) return;
     const attacker = this.players[attackerId];
     if (this.gameMode === 'tdm' && attacker?.team && victim.team === attacker.team) return;
 
     const hadArmor = victim.armor > 0;
     let damage = Math.round(rawDamage);
+    let absorbed = 0;
     if (victim.armor > 0) {
-      const absorbed = Math.min(victim.armor, Math.round(damage * 0.6));
+      absorbed = Math.min(victim.armor, Math.round(damage * 0.6));
       victim.armor -= absorbed;
       damage -= absorbed;
     }
     victim.hp -= damage;
 
+    const willKill = victim.hp <= 0;
+    const prevStreak = attacker ? attacker.killStreak ?? 0 : 0;
+
     this.broadcast({
       type: 'damage_fx',
       victimId: victim.id,
       attackerId,
+      shooterId: attackerId,
       x: victim.x,
       y: victim.y,
       damage: Math.max(1, damage),
       isArmor: hadArmor,
+      isHeadshot,
+      isCrit: isHeadshot,
+      isKill: willKill,
+      killStreak: willKill ? prevStreak + 1 : prevStreak,
+      weaponId: attacker?.weaponId,
     });
 
     if (attacker) {
-      if (!this.damageHistory[victim.id]) this.damageHistory[victim.id] = {};
-      const prev = this.damageHistory[victim.id][attackerId] || { damage: 0, timestamp: Date.now() };
-      this.damageHistory[victim.id][attackerId] = { damage: prev.damage + damage, timestamp: Date.now() };
+      this.scoring.recordDamage(victim.id, attackerId, Math.max(1, damage + absorbed), Date.now());
     }
 
-    if (victim.hp <= 0) this.handleElimination(victim, attacker);
+    if (victim.hp <= 0) this.handleElimination(victim, attacker, isHeadshot);
   }
 
-  private handleElimination(victim: PlayerState, attacker?: PlayerState) {
+  private handleElimination(victim: PlayerState, attacker?: PlayerState, isHeadshot: boolean = false) {
     const now = Date.now();
     victim.hp = 0;
     victim.isAlive = false;
@@ -1006,43 +1066,35 @@ class SharedMatchRoom {
       victim.respawnAt = now + 3500;
     }
 
+    const result = this.scoring.resolveElimination(victim, attacker, this.players, {
+      now,
+      isHeadshot,
+      gameMode: this.gameMode,
+    });
+
     if (attacker) {
-      attacker.kills += 1;
-      attacker.score += 25;
+      attacker.killStreak = result.meta.killStreak;
+      attacker.multiKillCount = result.meta.multiKill;
       if (this.gameMode === 'tdm' && attacker.team) {
         this.teamScores[attacker.team] = (this.teamScores[attacker.team] || 0) + 10;
       }
-      this.matchTotalKills += 1;
-      if (!this.playerKillStreaks[attacker.id]) {
-        this.playerKillStreaks[attacker.id] = { lifeStreak: 0, multiKill: 0, lastKillTime: 0 };
-      }
-      const st = this.playerKillStreaks[attacker.id];
-      st.lifeStreak += 1;
-      st.multiKill = now - st.lastKillTime <= 5000 && st.multiKill > 0 ? st.multiKill + 1 : 1;
-      st.lastKillTime = now;
-      attacker.killStreak = st.lifeStreak;
-      attacker.multiKillCount = st.multiKill;
+    }
 
-      if (this.matchTotalKills === 1) {
-        attacker.score += 50;
-        const streakEvt: StreakEvent = {
-          id: `streak-${now}-fb`,
-          killerId: attacker.id,
-          killerName: attacker.name,
-          killerTeam: attacker.team,
-          victimName: victim.name,
-          streakType: 'first_blood',
-          title: 'FIRST BLOOD!',
-          subtitle: `${attacker.name} claimed the opening elimination!`,
-          count: 1,
-          bonusPoints: 50,
-          isMultiKill: false,
-          isLifeStreak: false,
-          isShutdown: false,
-          timestamp: now,
-        };
-        this.broadcast({ type: 'streak', streak: streakEvt });
+    victim.killStreak = 0;
+    victim.multiKillCount = 0;
+
+    for (const a of result.assists) {
+      const assister = this.players[a.assisterId];
+      if (assister) {
+        assister.assists = (assister.assists || 0) + 1;
       }
+      if (this.gameMode === 'tdm' && a.assisterTeam) {
+        this.teamScores[a.assisterTeam] = (this.teamScores[a.assisterTeam] || 0) + 5;
+      }
+      this.broadcast({ type: 'assist', assist: a });
+    }
+    for (const s of result.streaks) {
+      this.broadcast({ type: 'streak', streak: s });
     }
 
     const killerHeroDef = attacker ? HERO_DEFINITIONS[attacker.heroId] : null;
@@ -1061,6 +1113,13 @@ class SharedMatchRoom {
       victimName: victim.name,
       victimHero: victim.heroId,
       victimTeam: victim.team,
+      killStreak: result.meta.killStreak,
+      multiKill: result.meta.multiKill,
+      isShutdown: result.meta.isShutdown,
+      isHeadshot: result.meta.isHeadshot,
+      isClutch: result.meta.isClutch,
+      scoreAwarded: result.meta.scoreAwarded,
+      xpAwarded: result.meta.xpAwarded,
       timestamp: now,
     };
 
@@ -1237,6 +1296,15 @@ class SharedMatchRoom {
       const deaths = p?.deaths || 0;
       const score = p?.score || 0;
       const coinsAwarded = kills * 12 + assists * 6 + (isVictory ? 80 : 30);
+      const xp = p
+        ? this.scoring.computeXp(p, {
+            isVictory: Boolean(isVictory),
+            placement: p.brPlacement,
+            gameMode: this.gameMode,
+            durationSeconds,
+          })
+        : { total: 0, lines: [] };
+      const stats = p ? this.scoring.getStats(p.id) : undefined;
 
       this.sendToPlayer(playerId, {
         type: 'match_ended',
@@ -1253,6 +1321,11 @@ class SharedMatchRoom {
           coinsAwarded,
           teamScores: this.gameMode === 'tdm' ? { ...this.teamScores } : undefined,
           durationSeconds,
+          xpGained: xp.total,
+          xpBreakdown: xp.lines,
+          headshots: stats?.headshotKills ?? 0,
+          clutchKills: stats?.clutchKills ?? 0,
+          bestStreak: stats?.bestStreak ?? 0,
         },
       });
     }
@@ -1403,6 +1476,8 @@ class MultiplayerRoomManager {
         weaponId: (msg.weaponId as WeaponId) || 'standard',
         effectId: (msg.effectId as EffectId) || 'neon_cyan',
         turretCount: typeof msg.turretCount === 'number' ? Math.max(0, Math.min(3, msg.turretCount)) : 1,
+        skinId: typeof msg.skinId === 'string' ? msg.skinId : undefined,
+        trailId: typeof msg.trailId === 'string' ? msg.trailId : undefined,
         joinedAt: Date.now(),
       });
       return;

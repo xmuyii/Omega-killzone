@@ -1,8 +1,24 @@
-import { PlayerState, Wall, Bush, Pickup, SoundEcho, Bullet, HeroId, Turret, SafeZone, ActiveGrenade } from '../types/game';
+import { PlayerState, Wall, Bush, Pickup, SoundEcho, Bullet, HeroId, Turret, SafeZone, ActiveGrenade, WeaponId, WeaponJuice } from '../types/game';
 import { HERO_DEFINITIONS, MAP_CONFIG } from './constants';
+import { CUSTOM_WEAPONS, getCosmeticDef, getRankTier } from './loadoutData';
 import { castRay, hasLineOfSight, filterWallsNear } from './raycast';
 import { detectTheme, drawThemedFloor, drawThemedWall, drawThemedBush, drawOperative, ThemeId } from './visuals';
-import { JuiceFX, HitEvent } from './juice';
+import * as juiceAudio from './juiceAudio';
+import { CombatFx } from './fx';
+import { sounds } from './audio';
+
+export interface RendererHitEvent {
+  x: number;
+  y: number;
+  damage: number;
+  crit?: boolean;
+  isArmor?: boolean;
+  isKill?: boolean;
+  incoming?: boolean;
+  killStreak?: number;
+  weaponId?: WeaponId;
+  juice?: WeaponJuice;
+}
 
 export interface FloatingText {
   id: string;
@@ -10,6 +26,7 @@ export interface FloatingText {
   y: number;
   text: string;
   color: string;
+  size: number;
   createdAt: number;
   life: number;
 }
@@ -41,24 +58,100 @@ export class CanvasRenderer {
   private floatingTexts: FloatingText[] = [];
   private particles: Particle[] = [];
   private splatterDecals: SplatterDecal[] = [];
-  private screenShake: number = 0;
   private cameraX: number = 0;
   private cameraY: number = 0;
   private hasInitializedCamera: boolean = false;
   private lastRenderTime: number = 0;
   private playerPrevPos: Map<string, { x: number; y: number; lastMove: number }> = new Map();
   private interpPlayers: Map<string, { x: number; y: number; angle: number }> = new Map();
-  private juiceFx: JuiceFX = new JuiceFX();
+  private hitFlashA: number = 0;
+  private hitFlashColor: string = '#ffffff';
+  private hitMarkerLife: number = 0;
+  private hitMarkerKill: boolean = false;
+  public readonly fx: CombatFx = new CombatFx();
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Cannot acquire 2D context');
     this.ctx = context;
+    this.fx.onEvent = (ev) => {
+      if (ev.type === 'shield_break' && ev.isLocal) {
+        sounds.playShieldBreak();
+      }
+    };
   }
 
-  public addHitFx(event: HitEvent) {
-    this.juiceFx.hit(event);
+  public notifyShot(
+    shooterId: string,
+    heroId: HeroId | string,
+    x: number,
+    y: number,
+    angle: number,
+    isLocal: boolean
+  ) {
+    this.fx.notifyShot(shooterId, heroId, x, y, angle, isLocal, performance.now());
+  }
+
+  public addExplosion(x: number, y: number, radius: number = 150) {
+    this.fx.addExplosion(x, y, radius, performance.now());
+    this.addImpactSparks(x, y, '#fbbf24');
+  }
+
+  public addHitMarker(x: number, y: number, kind: 'hit' | 'crit' | 'kill' = 'hit') {
+    this.fx.addHitMarker(x, y, kind, performance.now());
+  }
+
+  public hitFeedback(e: RendererHitEvent) {
+    const now = performance.now();
+    const wJuice =
+      e.juice ||
+      (e.weaponId && CUSTOM_WEAPONS[e.weaponId]?.juice) || {
+        shake: 1.5,
+        hitStopMs: 0,
+        tone: 'tick' as const,
+      };
+
+    if (e.incoming) {
+      this.fx.addTrauma(0.22 + Math.min(0.35, e.damage / 180));
+      this.hitFlashA = 0.28;
+      this.hitFlashColor = '#ef4444';
+      juiceAudio.playHit('thump', false);
+      return;
+    }
+
+    const crit = Boolean(e.crit);
+    const kill = Boolean(e.isKill);
+    const dmg = Math.max(1, Math.round(e.damage));
+
+    this.fx.addHitMarker(e.x, e.y, kill ? 'kill' : crit ? 'crit' : 'hit', now);
+    if (kill) {
+      this.fx.addCritPop(e.x, e.y, `${dmg}`, 'kill', now, 'ELIMINATED');
+    } else if (crit) {
+      this.fx.addCritPop(e.x, e.y, `${dmg}!`, 'headshot', now, 'HEADSHOT');
+    } else {
+      this.addDamageText(e.x, e.y, dmg, Boolean(e.isArmor), false, false);
+    }
+    this.addImpactSparks(e.x, e.y, e.isArmor ? '#38bdf8' : '#ef4444');
+
+    this.hitMarkerLife = kill ? 260 : 130;
+    this.hitMarkerKill = kill;
+
+    if (wJuice.hitStopMs > 0) {
+      this.fx.hitStop(wJuice.hitStopMs * (kill ? 1.4 : 1), now);
+    }
+    this.fx.addTrauma(Math.min(0.45, (wJuice.shake / 16) * (crit ? 1.4 : 1) * (kill ? 1.5 : 1)));
+
+    if (kill) {
+      this.hitFlashA = 0.14;
+      this.hitFlashColor = '#fbbf24';
+      sounds.playHitmarker('kill');
+      juiceAudio.playKill(e.killStreak ?? 1);
+    } else {
+      if (crit) sounds.playHeadshot();
+      else sounds.playHitmarker('hit');
+      juiceAudio.playHit(wJuice.tone, crit);
+    }
   }
 
   public resize(width: number, height: number) {
@@ -66,21 +159,43 @@ export class CanvasRenderer {
     this.canvas.height = height;
   }
 
-  public addDamageText(x: number, y: number, amount: number, isArmor: boolean, isCrit: boolean = false) {
+  public addDamageText(
+    x: number,
+    y: number,
+    amount: number,
+    isArmor: boolean,
+    isCrit: boolean = false,
+    isHeadshot: boolean = false
+  ) {
+    const rounded = Math.round(amount);
+    if (isHeadshot) {
+      this.fx.addCritPop(x, y, `-${rounded}`, 'headshot', performance.now(), 'HEADSHOT');
+      return;
+    }
     this.floatingTexts.push({
       id: Math.random().toString(),
-      x: x + (Math.random() - 0.5) * 20,
-      y: y - 20,
-      text: isCrit ? `${amount} CRIT!` : `-${amount}`,
-      color: isCrit ? '#ef4444' : isArmor ? '#38bdf8' : '#fbbf24',
+      x: x + (Math.random() - 0.5) * 18,
+      y: y - 18,
+      text: isCrit ? `${rounded}!` : `${rounded}`,
+      color: isCrit ? '#fde047' : isArmor ? '#38bdf8' : '#ffffff',
+      size: isCrit ? 17 : 13,
       createdAt: performance.now(),
-      life: 800,
+      life: isCrit ? 850 : 650,
     });
   }
 
-  public addJuicyKillSplatter(x: number, y: number, heroColor: string = '#ef4444') {
-    // 1. Visceral camera punch shake
-    this.screenShake = 18;
+  public addJuicyKillSplatter(x: number, y: number, heroColor: string = '#ef4444', isLocalKill: boolean = false) {
+    // 1. Distance-attenuated CombatFx camera trauma & micro hit-stop
+    const camCenterX = this.cameraX + this.canvas.width / 2;
+    const camCenterY = this.cameraY + this.canvas.height / 2;
+    const dist = Math.hypot(x - camCenterX, y - camCenterY);
+    const falloff = Math.max(0, 1 - dist / 950);
+    if (falloff > 0) {
+      this.fx.addTrauma((isLocalKill ? 0.45 : 0.25) * falloff);
+    }
+    if (isLocalKill) {
+      this.fx.hitStop(70, performance.now());
+    }
 
     // 2. High-impact blood splatter burst droplets (48-60 particles)
     const bloodColors = ['#991b1b', '#b91c1c', '#dc2626', '#ef4444', '#7f1d1d', '#450a0a'];
@@ -130,7 +245,18 @@ export class CanvasRenderer {
     }
   }
 
-  public addMuzzleFlash(x: number, y: number, angle: number, color: string) {
+  public addMuzzleFlash(
+    x: number,
+    y: number,
+    angle: number,
+    color: string,
+    heroId?: HeroId | string,
+    shooterId?: string,
+    isLocal: boolean = false
+  ) {
+    if (heroId && shooterId) {
+      this.fx.notifyShot(shooterId, heroId, x, y, angle, isLocal, performance.now());
+    }
     for (let i = 0; i < 6; i++) {
       const pAngle = angle + (Math.random() - 0.5) * 0.8;
       const speed = 100 + Math.random() * 200;
@@ -187,7 +313,6 @@ export class CanvasRenderer {
     const now = performance.now();
     const dt = this.lastRenderTime > 0 ? Math.min(0.05, Math.max(0.001, (now - this.lastRenderTime) / 1000)) : 0.016;
     this.lastRenderTime = now;
-    this.juiceFx.update(dt * 1000);
     const playerAlpha = 1 - Math.exp(-22 * dt);
     const angleAlpha = 1 - Math.exp(-24 * dt);
     const cameraAlpha = 1 - Math.exp(-11 * dt);
@@ -273,27 +398,24 @@ export class CanvasRenderer {
       }
     }
 
-    // Apply visceral screen shake (kill splatter + JuiceFX weapon punch)
-    const juiceShake = this.juiceFx.shakeOffset();
-    this.cameraX += juiceShake.x;
-    this.cameraY += juiceShake.y;
-    if (this.screenShake > 0) {
-      this.cameraX += (Math.random() - 0.5) * this.screenShake;
-      this.cameraY += (Math.random() - 0.5) * this.screenShake;
-      this.screenShake *= 0.88;
-      if (this.screenShake < 0.5) this.screenShake = 0;
-    }
+    // Apply CombatFx trauma/recoil/casings update
+    this.fx.setCamera(this.cameraX + width / 2, this.cameraY + height / 2);
+    this.fx.observePlayers(players, localPlayerId, now);
+    this.fx.update(dt, now);
+    const fxCam = this.fx.getCameraOffset(now);
+    const simDt = dt * this.fx.getTimeScale(now);
 
     const theme: ThemeId = detectTheme(walls);
 
     ctx.save();
-    ctx.translate(-this.cameraX, -this.cameraY);
+    ctx.translate(-(this.cameraX + fxCam.x), -(this.cameraY + fxCam.y));
 
     // 1. Draw Arena Floor (Themed terrain)
     this.drawFloor(ctx, width, height, theme);
 
-    // 1.5. Draw Visceral Blood Splatter Decals
+    // 1.5. Draw Visceral Blood Splatter Decals + Scorches / Shell Casings / Cosmetic Trails
     this.drawSplatterDecals(ctx);
+    this.fx.drawGround(ctx, now);
 
     // 2. Draw Battle Royale Safe Zone (Behind walls/props)
     if (safeZone) {
@@ -331,7 +453,7 @@ export class CanvasRenderer {
     }
 
     // 10. Draw Particles & Sparks
-    this.updateAndDrawParticles(ctx, dt);
+    this.updateAndDrawParticles(ctx, simDt);
 
     // 11. Draw Players (Check visibility vs local player)
     const offscreenEnemies: { p: PlayerState; angle: number; dist: number }[] = [];
@@ -400,12 +522,15 @@ export class CanvasRenderer {
 
       // Render player: If directly visible, full render; if concealed/shadows, render as tactical acoustic silhouette
       const pInterp = this.interpPlayers.get(p.id) || { x: p.x, y: p.y, angle: p.angle };
+      if ((isDirectlyVisible || isLocal || isTeammate) && p.abilityActive?.type !== 'camo') {
+        this.fx.emitTrail(p.id, pInterp.x, pInterp.y, p.trailId, now);
+      }
       this.drawPlayer(ctx, p, isLocal, now, !isDirectlyVisible && !isTeammate, isTeammate, pInterp.x, pInterp.y, pInterp.angle);
     }
 
-    // 12. Draw Floating Damage Numbers
+    // 12. Draw CombatFx Overlays (Scan sweeps, lobs, shockwaves, hit markers, crit/headshot pops) & Floating Damage Numbers
+    this.fx.drawOver(ctx, now);
     this.drawFloatingTexts(ctx, now);
-    this.juiceFx.drawWorld(ctx);
 
     ctx.restore();
 
@@ -414,8 +539,8 @@ export class CanvasRenderer {
       this.drawOffscreenThreats(ctx, offscreenEnemies, width, height);
     }
 
-    // 14. Screen-space hit-marker and incoming damage flash
-    this.juiceFx.drawScreen(ctx, width, height);
+    // 14. Screen-space hit-marker and damage/kill flash
+    this.drawHitOverlay(ctx, width, height, dt);
   }
 
   private drawRespawnBeacon(ctx: CanvasRenderingContext2D, p: PlayerState, now: number) {
@@ -873,32 +998,15 @@ export class CanvasRenderer {
 
   private drawBullets(ctx: CanvasRenderingContext2D, bullets: Bullet[]) {
     if (bullets.length === 0) return;
-    const left = this.cameraX - 40;
-    const right = this.cameraX + this.canvas.width + 40;
-    const top = this.cameraY - 40;
-    const bottom = this.cameraY + this.canvas.height + 40;
+    const left = this.cameraX - 80;
+    const right = this.cameraX + this.canvas.width + 80;
+    const top = this.cameraY - 80;
+    const bottom = this.cameraY + this.canvas.height + 80;
 
-    ctx.save();
     for (const b of bullets) {
       if (b.x < left || b.x > right || b.y < top || b.y > bottom) continue;
-      const len = 18;
-      const backX = b.x - (b.vx / 600) * len;
-      const backY = b.y - (b.vy / 600) * len;
-
-      ctx.strokeStyle = b.color || '#f59e0b';
-      ctx.lineWidth = b.isExplosive ? 4.5 : 2.5;
-      ctx.beginPath();
-      ctx.moveTo(backX, backY);
-      ctx.lineTo(b.x, b.y);
-      ctx.stroke();
-
-      // Bullet head
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, b.isExplosive ? 3.5 : 2, 0, Math.PI * 2);
-      ctx.fill();
+      this.fx.drawBulletTrail(ctx, b);
     }
-    ctx.restore();
   }
 
   private drawPlayer(
@@ -969,22 +1077,7 @@ export class CanvasRenderer {
     // 2. Active Special Ability Visuals
     if (p.abilityActive) {
       if (p.abilityActive.type === 'shield') {
-        // Deployable energy barrier arc in front
-        ctx.save();
-        ctx.rotate(angle);
-        // Outer glow arc
-        ctx.strokeStyle = 'rgba(6, 182, 212, 0.35)';
-        ctx.lineWidth = 14;
-        ctx.beginPath();
-        ctx.arc(0, 0, rad + 20, -Math.PI * 0.38, Math.PI * 0.38);
-        ctx.stroke();
-        // Inner core arc
-        ctx.strokeStyle = '#22d3ee';
-        ctx.lineWidth = 6;
-        ctx.beginPath();
-        ctx.arc(0, 0, rad + 20, -Math.PI * 0.38, Math.PI * 0.38);
-        ctx.stroke();
-        ctx.restore();
+        this.fx.drawShield(ctx, angle, rad, now, isLocal);
       } else if (p.abilityActive.type === 'camo') {
         ctx.globalAlpha = isLocal ? 0.45 : 0.25;
       }
@@ -1015,14 +1108,19 @@ export class CanvasRenderer {
     ctx.rotate(angle);
 
     // 4. Custom Operative Sprite (Legs, Torso, Gear, Weapon, Headgear & Muzzle Flash)
-    const recoil = p.isShooting ? -3.5 : 0;
+    const kick = Math.max(this.fx.getRecoil(p.id), p.isShooting ? 1.5 : 0);
+    ctx.translate(-kick * 0.3, 0);
     drawOperative(ctx, p.heroId, {
       rad,
       stride,
-      recoil,
+      recoil: -kick,
       now,
       isShooting: p.isShooting,
+      skinId: p.skinId,
     });
+    ctx.translate(kick * 0.3, 0);
+
+    this.drawSkinOverlay(ctx, p, rad);
 
     // Local player tactical ring
     if (isLocal) {
@@ -1080,7 +1178,9 @@ export class CanvasRenderer {
       ctx.textAlign = 'center';
       const teamTag = p.team ? (p.team === 'alpha' ? '[ALPHA] ' : '[BRAVO] ') : '';
       const displayName = p.isBot ? `[BOT] ${teamTag}${p.name}` : `${teamTag}${p.name}`;
-      ctx.fillText(displayName, 0, barY - (p.maxArmor > 0 ? 10 : 8));
+      const labelY = barY - (p.maxArmor > 0 ? 10 : 8);
+      ctx.fillText(displayName, 0, labelY);
+      this.drawRankTag(ctx, p, displayName, labelY);
     }
 
     // 6. High-Value Bounty Target Overhead Indicator
@@ -1289,12 +1389,13 @@ export class CanvasRenderer {
       }
 
       const progress = elapsed / ft.life;
-      const alpha = 1 - progress;
+      const alpha = Math.max(0, 1 - progress * progress);
       const curY = ft.y - progress * 35; // float upwards
+      const popScale = progress < 0.12 ? 1 + (0.12 - progress) * 2.5 : 1;
 
       ctx.save();
       ctx.globalAlpha = alpha;
-      ctx.font = 'bold 14px monospace';
+      ctx.font = `900 ${Math.round(ft.size * popScale)}px ui-monospace, monospace`;
       ctx.textAlign = 'center';
       // Crisp outline without expensive canvas shadowBlur
       ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
@@ -1304,5 +1405,111 @@ export class CanvasRenderer {
       ctx.fillText(ft.text, ft.x, curY);
       ctx.restore();
     }
+  }
+
+  private drawHitOverlay(ctx: CanvasRenderingContext2D, w: number, h: number, dt: number) {
+    const dtMs = dt * 1000;
+    this.hitFlashA = Math.max(0, this.hitFlashA - dtMs / 600);
+    this.hitMarkerLife = Math.max(0, this.hitMarkerLife - dtMs);
+
+    if (this.hitFlashA > 0) {
+      ctx.save();
+      ctx.globalAlpha = this.hitFlashA;
+      ctx.fillStyle = this.hitFlashColor;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
+    if (this.hitMarkerLife > 0) {
+      const cx = w / 2;
+      const cy = h / 2;
+      const spread = 6 + (this.hitMarkerLife / 260) * 6;
+      const len = this.hitMarkerKill ? 11 : 7;
+      ctx.save();
+      ctx.strokeStyle = this.hitMarkerKill ? '#ef4444' : '#ffffff';
+      ctx.lineWidth = this.hitMarkerKill ? 3 : 2;
+      ctx.beginPath();
+      for (const [sx, sy] of [
+        [-1, -1],
+        [1, -1],
+        [-1, 1],
+        [1, 1],
+      ]) {
+        ctx.moveTo(cx + sx * spread, cy + sy * spread);
+        ctx.lineTo(cx + sx * (spread + len), cy + sy * (spread + len));
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+
+  private drawSkinOverlay(ctx: CanvasRenderingContext2D, p: PlayerState, rad: number) {
+    if (!p.skinId || p.skinId === 'standard_issue') return;
+    const skin = getCosmeticDef(p.skinId);
+    if (!skin) return;
+
+    ctx.save();
+    // Shoulder sash / regalia trim in operative-local coordinates
+    ctx.strokeStyle = skin.color;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, rad * 0.72, -Math.PI * 0.78, Math.PI * 0.78);
+    ctx.stroke();
+
+    // Accent trim band
+    ctx.strokeStyle = skin.accent;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(0, 0, rad * 0.54, -Math.PI * 0.65, -Math.PI * 0.18);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 0, rad * 0.54, Math.PI * 0.18, Math.PI * 0.65);
+    ctx.stroke();
+
+    if (skin.rarity === 'legendary' || skin.rarity === 'epic') {
+      ctx.strokeStyle = `${skin.accent}66`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad + 1.5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawRankTag(ctx: CanvasRenderingContext2D, p: PlayerState, displayName: string, labelY: number) {
+    if (!p.rankTier && !p.emblemId) return;
+    const tier = getRankTier(p.rankTier || 'omo_ogun');
+    const emblem = p.emblemId ? getCosmeticDef(p.emblemId) : undefined;
+    const pattern = emblem?.oduPattern || tier.oduPattern;
+    const nameWidth = ctx.measureText(displayName).width;
+    const tagX = -nameWidth / 2 - 11;
+    const tagY = labelY - 4;
+
+    ctx.save();
+    // Tiny rank crest pip + mini Odù bars
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.82)';
+    ctx.strokeStyle = tier.color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(tagX - 5, tagY - 5, 10, 10, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = emblem?.color || tier.color;
+    const cols = [-2.2, 1.2];
+    for (let row = 0; row < 4; row++) {
+      const ch = pattern[row] || '1';
+      const ry = tagY - 3.2 + row * 1.9;
+      for (const cx of cols) {
+        if (ch === '1') {
+          ctx.fillRect(tagX + cx - 0.8, ry, 2.2, 1.1);
+        } else {
+          ctx.fillRect(tagX + cx - 0.8, ry, 0.9, 1.1);
+          ctx.fillRect(tagX + cx + 0.5, ry, 0.9, 1.1);
+        }
+      }
+    }
+    ctx.restore();
   }
 }
