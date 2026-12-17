@@ -191,7 +191,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
               </div>
 
               <div className="bg-slate-950 border border-slate-800 rounded-lg p-3 text-[11px] text-slate-400">
-                <strong className="text-emerald-400">Stealth Tip:</strong> Tall bushes hide your operator until you fire or an enemy walks right beside you. Sound ripples reveal nearby gunfire through walls.
+                <strong className="text-emerald-400">Stealth Tip:</strong> Tall bushes hide your warrior until you fire or a rival walks right beside you. Sound ripples reveal nearby gunfire through walls.
               </div>
             </div>
           )}
@@ -222,7 +222,7 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                   <div>
                     <div className="font-black text-white uppercase">Reload &amp; Frag (R / G)</div>
                     <p className="text-[11px] text-slate-400 mt-1">
-                      Tap Reload between skirmishes or toss Frag Grenades over walls to flush out bots.
+                      Tap Reload between skirmishes or toss Frag Grenades over walls to flush out rival crews.
                     </p>
                   </div>
                 </div>
@@ -259,9 +259,9 @@ export const OnboardingModal: React.FC<OnboardingModalProps> = ({
                 <div className="bg-slate-900/90 border border-amber-500/40 rounded-xl p-3.5 flex items-start gap-3">
                   <Trophy className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
                   <div>
-                    <div className="font-black text-amber-300 uppercase mb-1">2. Ranked Leaderboard (Callsign + PIN)</div>
+                    <div className="font-black text-amber-300 uppercase mb-1">2. Ranked Leaderboard (Obara Warrior Name + PIN)</div>
                     <p className="text-[11px] text-slate-400 leading-relaxed">
-                      To protect your name on the Leaderboard, claim a unique <strong className="text-white">Callsign + 4–12 digit PIN</strong> under the header login button. Save your one-time Recovery Key in case you ever forget your PIN.
+                      To protect your name on the Leaderboard, claim a unique <strong className="text-white">Obara Warrior Name + 4–12 digit PIN</strong> under the header login button. Save your one-time Recovery Key in case you ever forget your PIN.
                     </p>
                   </div>
                 </div>

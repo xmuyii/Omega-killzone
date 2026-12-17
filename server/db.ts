@@ -15,6 +15,7 @@ import {
   QuestKind,
   MatchProgressInput,
   MatchProgressionSummary,
+  CombatSkillId,
 } from '../src/types/game';
 import { INITIAL_LEADERBOARD_DATA } from '../src/game/leaderboardData';
 import {
@@ -24,6 +25,8 @@ import {
   claimReward,
   unlockCosmeticPure,
   equipCosmeticPure,
+  unlockSkillPure,
+  setEquippedSkillsPure,
 } from '../src/game/loadoutData';
 import { isBotPlayer } from '../src/game/botUtils';
 
@@ -67,6 +70,8 @@ export interface PlayerProfile {
   mmoIsBountyHunter?: boolean;
   teleportCharges?: number;
   bountyTimeoutUntil?: number;
+  failedLoginAttempts?: number;
+  isBlocked?: boolean;
 }
 
 function hashSecret(secret: string): string {
@@ -212,14 +217,14 @@ export function isValidOperativeCallsign(raw: string): { valid: boolean; reason?
     return {
       valid: false,
       callsign,
-      reason: 'Callsign must be 3–16 characters (letters, numbers, _ or - only).',
+      reason: 'Warrior Name must be 3–16 characters (letters, numbers, _ or - only).',
     };
   }
   if (isBotPlayer(callsign)) {
     return {
       valid: false,
       callsign,
-      reason: 'Reserved bot callsigns are not permitted.',
+      reason: 'Reserved rival crew names are not permitted.',
     };
   }
   if (
@@ -231,7 +236,7 @@ export function isValidOperativeCallsign(raw: string): { valid: boolean; reason?
     return {
       valid: false,
       callsign,
-      reason: 'Choose a personal callsign (GUEST / AGENT prefixes are reserved for unranked guest play).',
+      reason: 'Choose a personal Warrior Name (GUEST / AGENT prefixes are reserved for unranked guest play).',
     };
   }
   return { valid: true, callsign };
@@ -523,6 +528,8 @@ export async function findExistingProfile(callsign: string): Promise<PlayerProfi
           equippedHero: (data.equipped_hero as HeroId) || 'assault',
           teleportCharges: data.teleport_charges ?? 5,
           passcodeHash: data.passcode_hash || undefined,
+          failedLoginAttempts: Number(data.failed_login_attempts ?? 0),
+          isBlocked: Boolean(data.is_blocked),
           xp: progression.xp,
           level: progression.level,
           rankTier: progression.rankTier,
@@ -578,6 +585,8 @@ export async function getPlayerProfile(callsign: string): Promise<PlayerProfile>
           equippedHero: (data.equipped_hero as HeroId) || 'assault',
           teleportCharges: data.teleport_charges ?? 5,
           passcodeHash: data.passcode_hash || undefined,
+          failedLoginAttempts: Number(data.failed_login_attempts ?? 0),
+          isBlocked: Boolean(data.is_blocked),
           xp: progression.xp,
           level: progression.level,
           rankTier: progression.rankTier,
@@ -682,6 +691,8 @@ export async function savePlayerProfile(profile: Partial<PlayerProfile> & { call
     teleportCharges: profile.teleportCharges !== undefined ? profile.teleportCharges : (existing.teleportCharges ?? 5),
     bountyTimeoutUntil: profile.bountyTimeoutUntil !== undefined ? profile.bountyTimeoutUntil : existing.bountyTimeoutUntil,
     passcodeHash: profile.passcodeHash !== undefined ? profile.passcodeHash : existing.passcodeHash,
+    failedLoginAttempts: profile.failedLoginAttempts !== undefined ? profile.failedLoginAttempts : (existing.failedLoginAttempts ?? 0),
+    isBlocked: profile.isBlocked !== undefined ? profile.isBlocked : Boolean(existing.isBlocked),
     progression: normalizedProg,
     xp: normalizedProg.xp,
     level: normalizedProg.level,
@@ -1832,10 +1843,18 @@ export async function persistProfileCredentials(
           xp: normalizedProg.xp,
           level: normalizedProg.level,
           rank_tier: normalizedProg.rankTier,
+          failed_login_attempts: profile.failedLoginAttempts ?? 0,
+          is_blocked: Boolean(profile.isBlocked),
         },
         { onConflict: 'callsign' }
       );
-      if (error && ((error.message || '').includes('progression') || (error.message || '').includes('rank_tier'))) {
+      if (
+        error &&
+        ((error.message || '').includes('progression') ||
+          (error.message || '').includes('rank_tier') ||
+          (error.message || '').includes('failed_login_attempts') ||
+          (error.message || '').includes('is_blocked'))
+      ) {
         ({ error } = await sb.from('player_profiles').upsert(baseRow, { onConflict: 'callsign' }));
       }
 
@@ -1901,7 +1920,7 @@ export async function registerOperative(
     if (pinHash) {
       return {
         success: false,
-        error: `Callsign [${check.callsign}] is already claimed. Switch to Sign In and enter its PIN.`,
+        error: `Warrior Name [${check.callsign}] is already claimed. Switch to Sign In and enter its PIN.`,
       };
     }
   }
@@ -1917,6 +1936,8 @@ export async function registerOperative(
         ...existing,
         callsign: check.callsign,
         passcodeHash: packedHash,
+        failedLoginAttempts: 0,
+        isBlocked: false,
         updatedAt: Date.now(),
       }
     : {
@@ -1931,6 +1952,8 @@ export async function registerOperative(
         equippedHero: 'assault',
         teleportCharges: 5,
         passcodeHash: packedHash,
+        failedLoginAttempts: 0,
+        isBlocked: false,
         updatedAt: Date.now(),
       };
 
@@ -1938,7 +1961,7 @@ export async function registerOperative(
   if (!saved.ok && process.env.VERCEL) {
     return {
       success: false,
-      error: saved.error || 'Unable to save operative credentials to database.',
+      error: saved.error || 'Unable to save Obara account credentials to database.',
     };
   }
   const token = signSessionToken(check.callsign);
@@ -1953,7 +1976,8 @@ export async function registerOperative(
 }
 
 /**
- * Sign in to an existing PIN-protected Operative Callsign.
+ * Sign in to an existing PIN-protected Obara Warrior Profile.
+ * Permanently blocks account after 5 failed PIN attempts until unlocked by support.
  */
 export async function loginOperative(
   rawCallsign: string,
@@ -1963,6 +1987,8 @@ export async function loginOperative(
   profile?: ReturnType<typeof sanitizeProfileForClient>;
   token?: string;
   recoveryKey?: string;
+  blocked?: boolean;
+  remainingAttempts?: number;
   error?: string;
 }> {
   const check = isValidOperativeCallsign(rawCallsign);
@@ -1985,7 +2011,17 @@ export async function loginOperative(
     }
     return {
       success: false,
-      error: `Operative [${check.callsign}] not found. Switch to "Create Operative" to claim this callsign.`,
+      error: `Obara Warrior [${check.callsign}] not found. Switch to "Create Obara" to claim this Warrior Name.`,
+    };
+  }
+
+  if (profile.isBlocked) {
+    return {
+      success: false,
+      blocked: true,
+      remainingAttempts: 0,
+      error:
+        'Obara account permanently blocked after 5 failed PIN attempts. Email oyekumonster.support@gmail.com with your Warrior Name to unlock your account.',
     };
   }
 
@@ -1993,17 +2029,40 @@ export async function loginOperative(
   if (!pinHash) {
     return {
       success: false,
-      error: `Callsign [${check.callsign}] has no PIN set yet. Switch to "Create Operative" to lock it with a PIN.`,
+      error: `Warrior Name [${check.callsign}] has no PIN set yet. Switch to "Create Obara" to lock it with a PIN.`,
     };
   }
 
   if (!verifySecret(passcode, pinHash)) {
-    return { success: false, error: 'Incorrect Access PIN for this callsign.' };
+    const attempts = (profile.failedLoginAttempts || 0) + 1;
+    profile.failedLoginAttempts = attempts;
+    if (attempts >= 5) {
+      profile.isBlocked = true;
+    }
+    profile.updatedAt = Date.now();
+    await persistProfileCredentials(profile);
+
+    if (profile.isBlocked) {
+      return {
+        success: false,
+        blocked: true,
+        remainingAttempts: 0,
+        error:
+          'Obara account permanently blocked after 5 failed PIN attempts. Email oyekumonster.support@gmail.com with your Warrior Name to unlock your account.',
+      };
+    }
+    const remaining = Math.max(1, 5 - attempts);
+    return {
+      success: false,
+      blocked: false,
+      remainingAttempts: remaining,
+      error: `Incorrect Access PIN. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining before permanent Obara account block.`,
+    };
   }
 
-  // Upgrade legacy PINs and issue a recovery key if missing
+  // Upgrade legacy PINs, reset failed counter, and issue a recovery key if missing
   let rotatedRecoveryKey: string | undefined;
-  let needsSave = false;
+  let needsSave = (profile.failedLoginAttempts || 0) > 0;
   let nextPinHash = pinHash;
   let nextRecoveryHash = recoveryHash;
 
@@ -2017,6 +2076,7 @@ export async function loginOperative(
     needsSave = true;
   }
 
+  profile.failedLoginAttempts = 0;
   if (needsSave) {
     profile.passcodeHash = packCredentialHashes(nextPinHash, nextRecoveryHash);
     profile.updatedAt = Date.now();
@@ -2044,6 +2104,7 @@ export async function resetOperativePin(
   profile?: ReturnType<typeof sanitizeProfileForClient>;
   recoveryKey?: string;
   token?: string;
+  blocked?: boolean;
   error?: string;
 }> {
   const check = isValidOperativeCallsign(rawCallsign);
@@ -2063,12 +2124,21 @@ export async function resetOperativePin(
 
   const profile = await findExistingProfile(check.callsign);
   if (!profile) {
-    return { success: false, error: `Operative [${check.callsign}] not found.` };
+    return { success: false, error: `Obara Warrior [${check.callsign}] not found.` };
+  }
+
+  if (profile.isBlocked) {
+    return {
+      success: false,
+      blocked: true,
+      error:
+        'Obara account permanently blocked after 5 failed PIN attempts. Email oyekumonster.support@gmail.com with your Warrior Name to unlock your account.',
+    };
   }
 
   const { recoveryHash } = unpackCredentialHashes(profile.passcodeHash);
   if (!recoveryHash || !verifySecret(normalizedKey, recoveryHash)) {
-    return { success: false, error: 'Invalid Recovery Key for this callsign.' };
+    return { success: false, error: 'Invalid Recovery Key for this Warrior Name.' };
   }
 
   const nextRecoveryKey = generateRecoveryKey();
@@ -2076,6 +2146,7 @@ export async function resetOperativePin(
     hashSecret(newPasscode),
     hashSecret(normalizeRecoveryKey(nextRecoveryKey))
   );
+  profile.failedLoginAttempts = 0;
   profile.updatedAt = Date.now();
   await persistProfileCredentials(profile);
 
@@ -2222,5 +2293,50 @@ export async function updateProfileCosmetics(
   return { ok: true, progression: state, tokens };
 }
 
+export async function updateProfileSkills(
+  callsign: string,
+  payload: { unlock?: CombatSkillId; equip?: CombatSkillId[] }
+): Promise<
+  | { ok: true; progression: ProgressionState; tokens: number }
+  | { ok: false; error: string }
+> {
+  const existing = await getPlayerProfile(callsign);
+  let state = normalizeProgression(existing.progression);
+  let tokens = existing.tokens;
 
+  if (typeof payload.unlock === 'string' && payload.unlock.trim()) {
+    const skillId = payload.unlock.trim() as CombatSkillId;
+    const unlocked = unlockSkillPure(state, skillId);
+    if (!unlocked.ok) return { ok: false, error: 'error' in unlocked ? unlocked.error : 'Unable to unlock skill.' };
+    if (unlocked.cost > 0) {
+      if (tokens < unlocked.cost) {
+        return { ok: false, error: 'Not enough coins to unlock this combat skill.' };
+      }
+      tokens -= unlocked.cost;
+    }
+    state = unlocked.state;
+    if (state.equippedSkills.length < 2 && !state.equippedSkills.includes(skillId)) {
+      const autoEquipped = setEquippedSkillsPure(state, [...state.equippedSkills, skillId]);
+      if (autoEquipped.ok) {
+        state = autoEquipped.state;
+      }
+    }
+  }
 
+  if (Array.isArray(payload.equip)) {
+    const equipped = setEquippedSkillsPure(state, payload.equip);
+    if (!equipped.ok) return { ok: false, error: 'error' in equipped ? equipped.error : 'Unable to equip skills.' };
+    state = equipped.state;
+  }
+
+  await savePlayerProfile({
+    callsign: existing.callsign,
+    tokens,
+    progression: state,
+    xp: state.xp,
+    level: state.level,
+    rankTier: state.rankTier,
+  });
+
+  return { ok: true, progression: state, tokens };
+}

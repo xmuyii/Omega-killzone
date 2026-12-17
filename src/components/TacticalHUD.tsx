@@ -9,6 +9,9 @@ import {
   SafeZone,
   SectorMmoInfo,
   MmoSectorLiveState,
+  MatchPhase,
+  CaptureZone,
+  SearchDestroyState,
 } from '../types/game';
 import {
   Volume2,
@@ -24,7 +27,7 @@ import {
   Copy,
   Check,
   Swords,
-  Bot,
+  Store,
   UserCheck,
   Shield,
   Coins,
@@ -37,6 +40,7 @@ import {
   Globe,
   Database,
   Trophy,
+  Lock,
 } from 'lucide-react';
 import { requestLandscapeMode } from '../utils/orientation';
 import { TacticalSATModal } from './TacticalSATModal';
@@ -50,7 +54,13 @@ interface TacticalHUDProps {
   roomId: string;
   isMuted: boolean;
   gameMode?: GameMode;
-  teamScores?: { alpha: number; bravo: number };
+  phase?: MatchPhase;
+  phaseEndsAt?: number;
+  teamScores?: Record<string, number>;
+  teamLives?: Record<string, number>;
+  captureZones?: CaptureZone[];
+  searchDestroy?: SearchDestroyState;
+  loadoutLockNotice?: string | null;
   enableBots?: boolean;
   turretInventory?: number;
   playerCoins?: number;
@@ -105,6 +115,9 @@ interface TacticalHUDProps {
   onReturnToMenu?: () => void;
   onOpenCalibration?: () => void;
   onOpenHowToPlay?: () => void;
+  onOpenBugReport?: () => void;
+  onOpenSkills?: () => void;
+  equippedSkillsCount?: number;
   isSatOpen?: boolean;
   onSatOpenChange?: (open: boolean) => void;
   isMultiplayer?: boolean;
@@ -119,13 +132,19 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
   roomId,
   isMuted,
   gameMode = 'ffa',
+  phase = 'playing',
+  phaseEndsAt,
   teamScores,
+  teamLives,
+  captureZones = [],
+  searchDestroy,
+  loadoutLockNotice,
   enableBots = false,
   turretInventory = 0,
   playerCoins = 0,
   safeZone,
   connectedPlayerCount,
-  maxServerCapacity = 6,
+  maxServerCapacity = 8,
   spectatorCount = 0,
   isSpectator = false,
   spectatedPlayer,
@@ -156,6 +175,9 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
   onReturnToMenu,
   onOpenCalibration,
   onOpenHowToPlay,
+  onOpenBugReport,
+  onOpenSkills,
+  equippedSkillsCount = 0,
   isSatOpen: controlledSatOpen,
   onSatOpenChange,
   isMultiplayer = false,
@@ -191,23 +213,6 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
       return next;
     });
   };
-
-  // Keyboard shortcut listener: ESC or P toggles Tactical SAT (Situational Awareness Terminal)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      ) {
-        return;
-      }
-      if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
-        setIsSatOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [setIsSatOpen]);
 
   const activeBountyPlayer = React.useMemo(() => {
     return (Object.values(allPlayers) as PlayerState[]).find(
@@ -315,8 +320,8 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
               )}
               <span className="drop-shadow-md text-[11px] sm:text-xs">
                 {isForeignIntruder
-                  ? `🚨 [SECTOR 8 INTRUSION ALERT] FOREIGN OPERATIVE "${teleportAlert.playerName.toUpperCase()}" FROM SECTOR ${teleportAlert.homeSector} TELEPORTED INTO SECTOR 8! 🚨`
-                  : `⚡ [SECTOR 8 WARP] RESIDENT OPERATIVE "${teleportAlert.playerName.toUpperCase()}" TELEPORTED INTO SECTOR 8 (-1 CHARGE) ⚡`}
+                  ? `🚨 [SECTOR 8 INTRUSION ALERT] FOREIGN WARRIOR "${teleportAlert.playerName.toUpperCase()}" FROM SECTOR ${teleportAlert.homeSector} TELEPORTED INTO SECTOR 8! 🚨`
+                  : `⚡ [SECTOR 8 WARP] RESIDENT WARRIOR "${teleportAlert.playerName.toUpperCase()}" TELEPORTED INTO SECTOR 8 (-1 CHARGE) ⚡`}
               </span>
             </div>
             <div className="hidden md:flex items-center gap-2 text-[10px] bg-black/50 px-2.5 py-1 rounded border border-white/20">
@@ -354,13 +359,17 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
 
       {/* Immersive UI Header */}
       <header className="relative z-20 flex justify-between items-center gap-2 px-2.5 py-2 md:p-5 pl-24 md:pl-60 bg-gradient-to-b from-black/90 via-black/55 to-transparent">
-        {/* Left Side: Operator Info & Squad Score */}
+        {/* Left Side: Warrior Info & Squad Score */}
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-3 pointer-events-auto min-w-0">
-          {/* Operator Card */}
+          {/* Warrior Card */}
           <button
             onClick={onOpenHeroSelect}
             className="bg-slate-900/85 border border-slate-700 px-2 py-1.5 md:p-2.5 rounded-lg flex items-center gap-2 backdrop-blur-md hover:border-slate-500 hover:bg-slate-900 transition-all text-left group shadow-lg cursor-pointer min-h-[38px]"
-            title="Click or press H to change Operator"
+            title={
+              player?.isAlive && phase === 'playing'
+                ? 'Press H to queue next Warrior for respawn (locked while alive)'
+                : 'Click or press H to choose Warrior'
+            }
           >
             <div
               className="w-7 h-7 md:w-10 md:h-10 rounded flex items-center justify-center font-black text-black text-xs md:text-base shadow-[0_0_12px_rgba(245,158,11,0.4)] transition-transform group-hover:scale-105 shrink-0"
@@ -370,8 +379,11 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             </div>
             <div className="hidden sm:block">
               <div className="text-[9px] uppercase tracking-widest text-slate-500 font-bold flex items-center gap-1.5">
-                <span>Operator</span>
+                <span>Warrior</span>
                 <span className="text-amber-400 group-hover:underline text-[9px] font-mono hidden md:inline">[H]</span>
+                {player?.isAlive && phase === 'playing' && (
+                  <Lock className="w-2.5 h-2.5 text-amber-400" />
+                )}
               </div>
               <div className="text-xs md:text-base font-black tracking-tight italic text-slate-100 uppercase truncate max-w-[90px] md:max-w-[140px]">
                 {player?.name || 'ỌDẸ_X'}
@@ -379,19 +391,20 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             </div>
           </button>
 
-          {/* Quick Operative Switcher (Desktop only) */}
+          {/* Quick Warrior Switcher (Desktop only — queues while alive) */}
           <div className="hidden lg:flex items-center gap-1 bg-slate-900/80 border border-slate-700 p-1.5 rounded backdrop-blur-md shadow-lg pointer-events-auto">
             <span className="text-[9px] uppercase tracking-widest text-slate-400 font-bold px-1 flex items-center gap-1">
               <Swords className="w-3 h-3 text-amber-400" />
-              <span>Class:</span>
+              <span>{player?.isAlive && phase === 'playing' ? 'Next:' : 'Warrior:'}</span>
             </span>
             {[
-              { id: 'sniper' as HeroId, key: '1', name: 'SNIPER', color: '#10b981' },
-              { id: 'shotgun' as HeroId, key: '2', name: 'SHOTGUN', color: '#f59e0b' },
-              { id: 'assault' as HeroId, key: '3', name: 'ASSAULT', color: '#38bdf8' },
-              { id: 'marksman' as HeroId, key: '4', name: 'MARKSMAN', color: '#ec4899' },
+              { id: 'sniper' as HeroId, key: '1', name: 'OYEKU', color: '#10b981' },
+              { id: 'shotgun' as HeroId, key: '2', name: 'JAKITI', color: '#f59e0b' },
+              { id: 'assault' as HeroId, key: '3', name: 'SUNDAY', color: '#38bdf8' },
+              { id: 'marksman' as HeroId, key: '4', name: 'AKANJI', color: '#ec4899' },
             ].map((op) => {
               const isActive = hero.id === op.id;
+              const isQueued = Boolean(player?.pendingHeroId && player.pendingHeroId === op.id && !isActive);
               return (
                 <button
                   key={op.id}
@@ -399,15 +412,22 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
                   className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold flex items-center gap-1 transition-all cursor-pointer ${
                     isActive
                       ? 'bg-slate-800 text-white border ring-1 shadow-[0_0_10px_rgba(245,158,11,0.3)]'
+                      : isQueued
+                      ? 'bg-amber-950/70 text-amber-300 border border-amber-500/60'
                       : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60 border border-transparent'
                   }`}
                   style={{
-                    borderColor: isActive ? op.color : 'transparent',
+                    borderColor: isActive ? op.color : undefined,
                   }}
-                  title={`Select ${op.name} (Key: ${op.key})`}
+                  title={
+                    player?.isAlive && phase === 'playing'
+                      ? `Queue ${op.name} for next respawn (Key: ${op.key})`
+                      : `Select ${op.name} (Key: ${op.key})`
+                  }
                 >
                   <span className="text-[9px] text-slate-500">[{op.key}]</span>
                   <span style={{ color: isActive ? op.color : undefined }}>{op.name}</span>
+                  {isQueued && <span className="text-[8px] text-amber-400 uppercase">QUEUED</span>}
                 </button>
               );
             })}
@@ -423,7 +443,7 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             </div>
           </div>
 
-          {/* Locked Game Mode Badge & TDM Scores */}
+          {/* Locked Game Mode Badge & Mode Scores */}
           <div className="hidden md:flex bg-slate-900/80 border border-slate-700 px-2.5 py-1.5 rounded items-center gap-2 backdrop-blur-md shadow-lg">
             <div
               className="text-[10px] font-mono font-bold uppercase px-2 py-1 rounded bg-slate-800 border border-slate-700 text-slate-200 flex items-center gap-1.5"
@@ -433,6 +453,10 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
               <span>
                 {gameMode === 'tdm'
                   ? 'MODE: TDM'
+                  : gameMode === 'tdm_warzone'
+                  ? 'MODE: 4-TEAM WARZONE'
+                  : gameMode === 'search_and_destroy'
+                  ? 'MODE: S&D'
                   : gameMode === 'br'
                   ? 'MODE: BATTLE ROYALE'
                   : gameMode === 'training'
@@ -442,24 +466,63 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
             </div>
 
             {gameMode === 'tdm' && teamScores && (
-              <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold">
+              <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold tabular-nums">
                 <span className={`px-1.5 py-0.5 rounded ${player?.team === 'alpha' ? 'bg-sky-950 text-sky-400 border border-sky-600/40' : 'text-slate-400'}`}>
-                  A: {teamScores.alpha}
+                  A: {teamScores.alpha ?? 0}{teamLives ? ` (${teamLives.alpha ?? 100})` : ''}
                 </span>
                 <span className="text-slate-600">:</span>
                 <span className={`px-1.5 py-0.5 rounded ${player?.team === 'bravo' ? 'bg-rose-950 text-rose-400 border border-rose-600/40' : 'text-slate-400'}`}>
-                  B: {teamScores.bravo}
+                  B: {teamScores.bravo ?? 0}{teamLives ? ` (${teamLives.bravo ?? 100})` : ''}
                 </span>
+              </div>
+            )}
+
+            {gameMode === 'tdm_warzone' && teamScores && (
+              <div className="flex items-center gap-1 text-[10px] font-mono font-bold tabular-nums">
+                {[
+                  { id: 'alpha', short: 'A', cls: 'text-sky-400 border-sky-500/40 bg-sky-950/60' },
+                  { id: 'bravo', short: 'B', cls: 'text-rose-400 border-rose-500/40 bg-rose-950/60' },
+                  { id: 'charlie', short: 'C', cls: 'text-amber-400 border-amber-500/40 bg-amber-950/60' },
+                  { id: 'delta', short: 'D', cls: 'text-emerald-400 border-emerald-500/40 bg-emerald-950/60' },
+                ].map((t) => (
+                  <span
+                    key={t.id}
+                    className={`px-1.5 py-0.5 rounded border ${
+                      player?.team === t.id ? t.cls : 'border-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {t.short}:{teamScores[t.id] ?? 0}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            {gameMode === 'search_and_destroy' && searchDestroy && (
+              <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold tabular-nums">
+                <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                  R{searchDestroy.round}/{searchDestroy.maxRounds}
+                </span>
+                <span className="text-sky-400">A:{searchDestroy.roundScores?.alpha ?? 0}</span>
+                <span className="text-slate-600">-</span>
+                <span className="text-rose-400">B:{searchDestroy.roundScores?.bravo ?? 0}</span>
               </div>
             )}
           </div>
 
-          {/* Compact TDM Score pill for Mobile */}
+          {/* Compact Score pill for Mobile */}
           {gameMode === 'tdm' && teamScores && (
-            <div className="flex md:hidden items-center gap-1 bg-slate-900/85 border border-slate-700 px-2 py-1 rounded-lg text-[10px] font-mono font-bold min-h-[38px]">
-              <span className="text-sky-400">{teamScores.alpha}</span>
+            <div className="flex md:hidden items-center gap-1 bg-slate-900/85 border border-slate-700 px-2 py-1 rounded-lg text-[10px] font-mono font-bold min-h-[38px] tabular-nums">
+              <span className="text-sky-400">{teamScores.alpha ?? 0}</span>
               <span className="text-slate-500">:</span>
-              <span className="text-rose-400">{teamScores.bravo}</span>
+              <span className="text-rose-400">{teamScores.bravo ?? 0}</span>
+            </div>
+          )}
+          {gameMode === 'search_and_destroy' && searchDestroy && (
+            <div className="flex md:hidden items-center gap-1 bg-slate-900/85 border border-amber-500/40 px-2 py-1 rounded-lg text-[10px] font-mono font-bold min-h-[38px] tabular-nums">
+              <span className="text-amber-300">R{searchDestroy.round}</span>
+              <span className="text-sky-400">{searchDestroy.roundScores?.alpha ?? 0}</span>
+              <span className="text-slate-500">:</span>
+              <span className="text-rose-400">{searchDestroy.roundScores?.bravo ?? 0}</span>
             </div>
           )}
 
@@ -480,15 +543,15 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
           {gameMode === 'training' ? (
             <div
               className="hidden xl:flex px-2.5 py-1.5 rounded border border-emerald-500/60 bg-emerald-950/70 text-emerald-300 text-[10px] font-mono font-bold items-center gap-1.5 backdrop-blur-md shadow-lg"
-              title="Training Simulation: Practice bots deployed for combat drills"
+              title="Training Simulation: Practice Rival Business Crews deployed for combat drills"
             >
-              <Bot className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
+              <Store className="w-3.5 h-3.5 text-emerald-400 animate-pulse" />
               <span>TRAINING DRILL</span>
             </div>
           ) : isMultiplayer ? (
             <div
               className="hidden xl:flex px-2.5 py-1.5 rounded border border-sky-500/60 bg-sky-950/70 text-sky-300 text-[10px] font-mono font-bold items-center gap-1.5 backdrop-blur-md shadow-lg"
-              title={`Shared Online Room ${roomId} · ${humanCount} human(s)`}
+              title={`Shared Online Room ${roomId} · ${humanCount} human Warrior(s)`}
             >
               <Globe className="w-3.5 h-3.5 text-sky-400" />
               <span>ONLINE ROOM • {humanCount} HUMANS</span>
@@ -496,10 +559,10 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
           ) : (
             <div
               className="hidden xl:flex px-2.5 py-1.5 rounded border border-slate-700 bg-slate-900/80 text-slate-300 text-[10px] font-mono font-bold items-center gap-1.5 backdrop-blur-md shadow-lg"
-              title="Solo Arena vs AI Squads — Score syncs to leaderboard at match end"
+              title="Solo Arena vs Rival Business Crews — Score syncs to leaderboard at match end"
             >
-              <Swords className="w-3.5 h-3.5 text-amber-400" />
-              <span>SOLO ARENA • AI BOTS</span>
+              <Store className="w-3.5 h-3.5 text-amber-400" />
+              <span>SOLO ARENA • RIVAL CREWS</span>
             </div>
           )}
 
@@ -875,24 +938,24 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
               <span className="w-2.5 h-2.5 rounded-full bg-sky-400 animate-ping shrink-0" />
               <div className="flex flex-col min-w-0">
                 <span className="text-[9px] font-mono uppercase tracking-widest text-sky-400 font-black">
-                  {gameMode === 'tdm'
-                    ? 'TEAM SPECTATOR // SQUAD OPERATIVES ONLY'
+                  {gameMode === 'tdm' || gameMode === 'tdm_warzone' || gameMode === 'search_and_destroy'
+                    ? 'TEAM SPECTATOR // SQUAD WARRIORS ONLY'
                     : isFreeCam
                     ? 'FREE CAM SPECTATOR // FLY CAM'
-                    : 'TACTICAL OPERATIVE CAM'}
+                    : 'TACTICAL WARRIOR CAM'}
                 </span>
                 <span className="text-sm font-black text-white truncate">
                   {isFreeCam
                     ? 'Free Tactical Drone (WASD / Arrows to Pan)'
                     : spectatedPlayer
                     ? spectatedPlayer.name
-                    : 'Targeting Squad Operative...'}
+                    : 'Targeting Squad Warrior...'}
                 </span>
               </div>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {gameMode !== 'tdm' && onToggleFreeCam && (
+              {gameMode !== 'tdm' && gameMode !== 'search_and_destroy' && onToggleFreeCam && (
                 <button
                   onClick={onToggleFreeCam}
                   className={`px-2.5 py-1.5 rounded text-xs font-mono font-bold border transition-colors cursor-pointer ${
@@ -911,14 +974,14 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
                   <button
                     onClick={onPrevSpectate}
                     className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-mono font-bold text-slate-200 rounded border border-slate-700 cursor-pointer transition-colors"
-                    title={gameMode === 'tdm' ? 'Previous Teammate' : 'Previous Operative'}
+                    title={gameMode === 'tdm' || gameMode === 'search_and_destroy' ? 'Previous Teammate' : 'Previous Warrior'}
                   >
                     ◄ Prev
                   </button>
                   <button
                     onClick={onNextSpectate}
                     className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-mono font-bold text-slate-200 rounded border border-slate-700 cursor-pointer transition-colors"
-                    title={gameMode === 'tdm' ? 'Next Teammate' : 'Next Operative'}
+                    title={gameMode === 'tdm' || gameMode === 'search_and_destroy' ? 'Next Teammate' : 'Next Warrior'}
                   >
                     Next ►
                   </button>
@@ -928,7 +991,7 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
               <button
                 onClick={onOpenScoreboard}
                 className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-xs font-mono font-black text-white rounded border border-slate-700 cursor-pointer transition-colors flex items-center gap-1"
-                title="Open Player Roster"
+                title="Open Warrior Roster"
               >
                 <Users className="w-3.5 h-3.5" />
               </button>
@@ -937,8 +1000,68 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
         </div>
       )}
 
-      {/* Auto-Fire Active Warning Banner & Battle Royale Safe Zone (Center) */}
+      {/* Center Status Strip: Countdown / Break Phase, Capture Zones, Loadout Lock & Warrior Trait */}
       <div className="flex flex-col items-center gap-2 pointer-events-none px-4">
+        {phase === 'countdown' && (
+          <div className="px-5 py-2 rounded-xl bg-amber-950/90 border-2 border-amber-400 text-amber-200 text-xs sm:text-sm font-mono font-black uppercase tracking-wider shadow-[0_0_25px_rgba(245,158,11,0.5)] animate-pulse">
+            MATCH STARTING IN {phaseEndsAt ? Math.max(1, Math.ceil((phaseEndsAt - now) / 1000)) : matchTimeRemaining ?? 8}s — PREPARE FOR DEPLOYMENT
+          </div>
+        )}
+
+        {phase === 'break' && (
+          <div className="px-5 py-2 rounded-xl bg-sky-950/90 border-2 border-sky-400 text-sky-200 text-xs sm:text-sm font-mono font-black uppercase tracking-wider shadow-[0_0_25px_rgba(56,189,248,0.45)]">
+            ROUND COMPLETE — NEXT MAP IN {phaseEndsAt ? Math.max(1, Math.ceil((phaseEndsAt - now) / 1000)) : matchTimeRemaining ?? 30}s
+          </div>
+        )}
+
+        {loadoutLockNotice && (
+          <div className="px-4 py-1.5 rounded-lg bg-amber-950/95 border border-amber-400 text-amber-200 text-[11px] font-mono font-bold flex items-center gap-2 shadow-lg">
+            <Lock className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+            <span>{loadoutLockNotice}</span>
+          </div>
+        )}
+
+        {captureZones && captureZones.length > 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-1.5 bg-slate-950/80 border border-slate-800 px-2.5 py-1 rounded-lg backdrop-blur-md">
+            {captureZones.map((z) => {
+              const ownerCls =
+                z.ownerTeam === 'alpha'
+                  ? 'border-sky-400 bg-sky-950/80 text-sky-300'
+                  : z.ownerTeam === 'bravo'
+                  ? 'border-rose-400 bg-rose-950/80 text-rose-300'
+                  : z.ownerTeam === 'charlie'
+                  ? 'border-amber-400 bg-amber-950/80 text-amber-300'
+                  : z.ownerTeam === 'delta'
+                  ? 'border-emerald-400 bg-emerald-950/80 text-emerald-300'
+                  : 'border-slate-700 bg-slate-900/80 text-slate-400';
+              return (
+                <span
+                  key={z.id}
+                  className={`px-2 py-0.5 rounded border text-[10px] font-mono font-black ${ownerCls} ${
+                    z.capturingTeam ? 'animate-pulse' : ''
+                  }`}
+                >
+                  {z.label}
+                </span>
+              );
+            })}
+          </div>
+        )}
+
+        {player?.isAlive && (typeof player.swordsLeft === 'number' || player.isDemonic || typeof player.teleportsLeft === 'number') && (
+          <div className="hidden sm:flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-950/80 border border-slate-800 text-[10px] font-mono font-bold text-slate-200">
+            {typeof player.swordsLeft === 'number' && (
+              <span className="text-sky-300">Swords: {player.swordsLeft}/2</span>
+            )}
+            {player.isDemonic && (
+              <span className="text-indigo-300 animate-pulse">DEMONIC ARMOR ACTIVE</span>
+            )}
+            {typeof player.teleportsLeft === 'number' && (
+              <span className="text-emerald-300">Warps: {player.teleportsLeft}/2</span>
+            )}
+          </div>
+        )}
+
         {gameMode === 'br' && safeZone && (
           <div
             className={`px-4 py-1.5 rounded-full text-xs font-mono font-bold tracking-wider shadow-lg flex items-center gap-2 ${
@@ -1168,38 +1291,44 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
       </footer>
 
       {/* Respawn Overlay */}
-      {player && !player.isAlive && (
+      {player && !player.isAlive && gameMode !== 'br' && !isSpectator && (
         <div className="fixed inset-0 bg-slate-950/85 backdrop-blur-md flex flex-col items-center justify-center pointer-events-auto z-40">
           <div className="bg-slate-900/90 border border-red-500/50 p-6 rounded-xl shadow-2xl text-center max-w-sm w-full mx-4">
             <div className="text-[10px] uppercase tracking-widest text-red-500 font-bold mb-1">
               Combat Alert
             </div>
             <h2 className="text-2xl font-black italic tracking-tight text-white mb-2">
-              OPERATOR NEUTRALIZED
+              WARRIOR FALLEN
             </h2>
-            <p className="text-slate-400 text-xs mb-3">Re-deploying into combat sector...</p>
-            <div className="text-4xl font-mono font-bold text-amber-500 mb-3 animate-pulse">
-              {Math.max(1, Math.ceil((player.respawnAt - now) / 1000))}s
-            </div>
+            <p className="text-slate-400 text-xs mb-3">
+              {gameMode === 'search_and_destroy'
+                ? 'Eliminated this round — awaiting next S&D round'
+                : 'Re-deploying into combat sector...'}
+            </p>
+            {gameMode !== 'search_and_destroy' && (
+              <div className="text-4xl font-mono font-bold text-amber-500 mb-3 animate-pulse">
+                {Math.max(1, Math.ceil((player.respawnAt - now) / 1000))}s
+              </div>
+            )}
 
-            {/* Quick Operative Switch on Respawn */}
+            {/* Quick Warrior Switch on Respawn */}
             <div className="border-t border-slate-800/80 pt-3 mb-3">
               <span className="text-[10px] uppercase tracking-widest text-slate-400 font-bold block mb-2">
                 Deploy Next As:
               </span>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5">
                 {[
-                  { id: 'sniper' as HeroId, name: 'ỌDẸ', role: 'Sniper', color: '#10b981' },
-                  { id: 'shotgun' as HeroId, name: 'ỌMỌ ÀÀRÁ', role: 'Shotgun', color: '#ef4444' },
-                  { id: 'assault' as HeroId, name: 'ỌMỌ ÒGÚN', role: 'Assault', color: '#38bdf8' },
-                  { id: 'marksman' as HeroId, name: 'OJÚ ỌDẸ', role: 'Marksman', color: '#f59e0b' },
+                  { id: 'sniper' as HeroId, name: 'Oyeku Okanran', color: '#10b981' },
+                  { id: 'shotgun' as HeroId, name: 'Jakiti Jagun', color: '#f59e0b' },
+                  { id: 'assault' as HeroId, name: 'Sunday Dagboru', color: '#38bdf8' },
+                  { id: 'marksman' as HeroId, name: 'Akanji Ekun', color: '#ec4899' },
                 ].map((op) => {
-                  const isSelected = hero.id === op.id;
+                  const isSelected = (player.pendingHeroId || hero.id) === op.id;
                   return (
                     <button
                       key={op.id}
                       onClick={() => onSelectHero?.(op.id)}
-                      className={`py-1.5 px-2 rounded text-xs font-mono font-bold border transition-all cursor-pointer ${
+                      className={`py-1.5 px-2 rounded text-[11px] font-mono font-bold border transition-all cursor-pointer truncate ${
                         isSelected
                           ? 'bg-slate-800 text-white ring-1 shadow-md'
                           : 'bg-slate-950 text-slate-400 border-slate-800 hover:text-white'
@@ -1237,7 +1366,7 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
         onClose={() => setIsSatOpen(false)}
         playerCoins={playerCoins}
         coinsEarnedMatch={coinsEarnedMatch}
-        callsign={player?.name || 'OPERATIVE'}
+        callsign={player?.name || 'WARRIOR'}
         hero={hero}
         playerHp={player?.hp}
         playerArmor={player?.armor}
@@ -1269,6 +1398,9 @@ export const TacticalHUD: React.FC<TacticalHUDProps> = ({
         onFinishAndSync={onFinishAndSync}
         onOpenCalibration={onOpenCalibration}
         onOpenHowToPlay={onOpenHowToPlay}
+        onOpenBugReport={onOpenBugReport}
+        onOpenSkills={onOpenSkills}
+        equippedSkillsCount={equippedSkillsCount}
         streamlinedHud={streamlinedHud}
         onToggleStreamlinedHud={handleToggleStreamlinedHud}
       />

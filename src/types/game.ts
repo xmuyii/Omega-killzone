@@ -12,9 +12,10 @@ export type HeroId =
   | 'firefly'
   | 'raven';
 
-export type GameMode = 'ffa' | 'tdm' | 'br' | 'training';
-export type TeamId = 'alpha' | 'bravo';
+export type GameMode = 'ffa' | 'tdm' | 'tdm_warzone' | 'br' | 'search_and_destroy' | 'training';
+export type TeamId = 'alpha' | 'bravo' | 'charlie' | 'delta';
 export type MapId = 'cyber-complex' | 'bunker-9' | 'neon-slums' | 'desert-outpost';
+export type MatchPhase = 'waiting' | 'countdown' | 'playing' | 'break' | 'ended';
 
 export type StreakType =
   | 'double_kill'
@@ -88,7 +89,29 @@ export interface CustomWeaponDef {
   upgradeTier?: string;
   statBonusText?: string;
   traits?: string[];
+  antiArmorMult?: number;
   juice?: WeaponJuice;
+}
+
+export type CombatSkillId =
+  | 'osun_fury'
+  | 'ogun_ironbreaker'
+  | 'ase_capturer'
+  | 'okunkun_phantom'
+  | 'isegun_vanguard'
+  | 'alagbede_tech';
+
+export interface CombatSkillDef {
+  id: CombatSkillId;
+  name: string;
+  yoruba: string;
+  archetype: 'Slayer' | 'Anti-Armor' | 'Objective' | 'Stealth' | 'Juggernaut' | 'Tactician';
+  recommendedModes: GameMode[];
+  unlockLevel: number;
+  unlockCost: number;
+  color: string;
+  summary: string;
+  effectLines: string[];
 }
 
 export interface CustomEffectDef {
@@ -139,6 +162,65 @@ export interface MatchVoteState {
 }
 
 export type VotingState = MatchVoteState;
+
+export interface CaptureZone {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  radius: number;
+  ownerTeam: TeamId | null;
+  capturingTeam: TeamId | null;
+  progress: number; // 0 to 1
+  state: 'neutral' | 'controlled' | 'neutralizing' | 'neutral_locked' | 'capturing';
+  neutralLockEndsAt?: number;
+}
+
+export interface SearchDestroyState {
+  round: number;
+  maxRounds: number;
+  attackingTeam: TeamId;
+  defendingTeam: TeamId;
+  roundScores: Record<TeamId, number>;
+  roundEndsAt: number;
+  roundPhase: 'active' | 'planted' | 'round_end';
+  siteX: number;
+  siteY: number;
+  siteRadius: number;
+  plantedBy?: string;
+  plantEndsAt?: number;
+  tokenCarrierId?: string | null;
+  tokenX?: number;
+  tokenY?: number;
+  roundWinner?: TeamId | null;
+}
+
+export interface CompanionUnit {
+  id: string;
+  kind: 'sword' | 'dark_spirit' | 'hound';
+  ownerId: string;
+  ownerTeam?: TeamId;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  angle: number;
+  hp: number;
+  maxHp: number;
+  targetId?: string | null;
+  createdAt: number;
+  expiresAt: number;
+  bulletResist?: number;
+}
+
+export interface CustomRoomConfig {
+  roomName?: string;
+  maxPlayers: number; // 2 to 18, default 8 (4v4)
+  botCount: number;   // Rival business crew count
+  isPrivate: boolean;
+  inviteCode?: string;
+  creatorId?: string;
+}
 
 export interface AssistEvent {
   assisterId: string;
@@ -318,6 +400,17 @@ export interface PlayerState {
   camoId?: string;
   rankTier?: RankTierId;
   level?: number;
+  // Respawn-locked pending loadout & hero-specific combat state
+  pendingHeroId?: HeroId;
+  pendingWeaponId?: WeaponId;
+  pendingEffectId?: EffectId;
+  skills?: CombatSkillId[];
+  pendingSkills?: CombatSkillId[];
+  isDemonic?: boolean;
+  paralyzedUntil?: number;
+  swordsLeft?: number;
+  teleportsLeft?: number;
+  silentSteps?: boolean;
 }
 
 export interface KillEvent {
@@ -404,13 +497,21 @@ export interface GameWorldState {
   bullets: Bullet[];
   turrets: Turret[];
   grenades?: ActiveGrenade[];
+  companions?: CompanionUnit[];
+  captureZones?: CaptureZone[];
+  searchDestroy?: SearchDestroyState;
   soundEchoes: SoundEcho[];
   pickups: Pickup[];
   recentKills: KillEvent[];
   serverTime: number;
   gameMode?: GameMode;
   mapId?: MapId;
-  teamScores?: { alpha: number; bravo: number };
+  phase?: MatchPhase;
+  phaseEndsAt?: number;
+  teamScores?: Record<string, number>;
+  teamLives?: Record<string, number>;
+  dominationTeam?: TeamId | null;
+  dominationEndsAt?: number;
   enableBots?: boolean;
   safeZone?: SafeZoneState;
   votingState?: MatchVoteState;
@@ -421,6 +522,7 @@ export interface GameWorldState {
   spectatorCount?: number;
   maxServerCapacity?: number;
   connectedPlayersCount?: number;
+  customConfig?: CustomRoomConfig;
   sectorMmoInfo?: SectorMmoInfo;
 }
 
@@ -441,6 +543,8 @@ export type ClientMessage =
       isTeleport?: boolean;
       skinId?: string;
       trailId?: string;
+      skills?: CombatSkillId[];
+      customConfig?: CustomRoomConfig;
     }
   | { type: 'select_hero'; heroId: HeroId }
   | { type: 'input'; moveX: number; moveY: number; angle: number; isSprint?: boolean }
@@ -452,9 +556,11 @@ export type ClientMessage =
   | { type: 'buy_item'; itemId: string }
   | { type: 'cast_vote'; mapId?: MapId; gameMode?: GameMode }
   | { type: 'equip_loadout'; weaponId: WeaponId; effectId: EffectId }
+  | { type: 'equip_skills'; skills: CombatSkillId[] }
   | { type: 'add_turrets'; count: number }
   | { type: 'toggle_bots'; enableBots: boolean }
   | { type: 'set_game_mode'; gameMode: GameMode }
+  | { type: 'update_room_config'; customConfig: Partial<CustomRoomConfig> }
   | { type: 'ping'; clientTime: number };
 
 export type ServerMessage =
@@ -497,7 +603,7 @@ export type ServerMessage =
   | {
       type: 'match_ended';
       winner?: string;
-      teamScores?: { alpha: number; bravo: number };
+      teamScores?: Record<string, number>;
       coinsAwarded?: number;
       stats?: { kills: number; assists: number; placement?: number };
       summary?: {
@@ -511,7 +617,7 @@ export type ServerMessage =
         assists: number;
         placement?: number;
         coinsAwarded: number;
-        teamScores?: { alpha: number; bravo: number };
+        teamScores?: Record<string, number>;
         durationSeconds?: number;
         xpGained?: number;
         xpBreakdown?: XpBreakdownLine[];
@@ -580,7 +686,9 @@ export type QuestMetric =
   | 'score'
   | 'ffa_matches'
   | 'tdm_matches'
+  | 'tdm_warzone_matches'
   | 'br_matches'
+  | 'snd_matches'
   | 'training_matches';
 
 export type QuestKind = 'daily' | 'career' | 'pass';
@@ -600,7 +708,9 @@ export interface CareerStats {
   score: number;
   ffa_matches: number;
   tdm_matches: number;
+  tdm_warzone_matches: number;
   br_matches: number;
+  snd_matches: number;
   training_matches: number;
   deaths: number;
   xpEarned: number;
@@ -613,6 +723,8 @@ export interface ProgressionState {
   rankTier: RankTierId;
   unlockedCosmetics: string[];
   equipped: EquippedCosmetics;
+  unlockedSkills: CombatSkillId[];
+  equippedSkills: CombatSkillId[];
   badges: string[];
   career: CareerStats;
   quests: {
@@ -706,9 +818,15 @@ export interface ServerRoomInfo {
   name: string;
   region: string;
   mode: GameMode;
+  mapId?: MapId;
   playerCount: number;
   maxPlayers: number;
-  status: 'lobby' | 'in_progress' | 'waiting';
+  botCount?: number;
+  isPrivate?: boolean;
+  inviteCode?: string;
+  creatorId?: string;
+  phase?: MatchPhase;
+  status: 'lobby' | 'in_progress' | 'waiting' | 'break';
   sectorMmoInfo?: SectorMmoInfo;
 }
 
@@ -727,6 +845,8 @@ export interface PlayerProfile {
   updatedAt?: number;
   hasPasscode?: boolean;
   hasRecoveryKey?: boolean;
+  failedLoginAttempts?: number;
+  isBlocked?: boolean;
   xp?: number;
   level?: number;
   rankTier?: RankTierId;

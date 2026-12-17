@@ -1,8 +1,8 @@
-import { PlayerState, Wall, Bush, Pickup, SoundEcho, Bullet, HeroId, Turret, SafeZone, ActiveGrenade, WeaponId, WeaponJuice } from '../types/game';
+import { PlayerState, Wall, Bush, Pickup, SoundEcho, Bullet, HeroId, Turret, SafeZone, ActiveGrenade, WeaponId, WeaponJuice, CaptureZone, CompanionUnit, SearchDestroyState, GameMode } from '../types/game';
 import { HERO_DEFINITIONS, MAP_CONFIG } from './constants';
 import { CUSTOM_WEAPONS, getCosmeticDef, getRankTier } from './loadoutData';
 import { castRay, hasLineOfSight, filterWallsNear } from './raycast';
-import { detectTheme, drawThemedFloor, drawThemedWall, drawThemedBush, drawOperative, ThemeId } from './visuals';
+import { detectTheme, drawThemedFloor, drawThemedWall, drawThemedBush, drawOperative, drawCaptureZone, drawCompanionUnit, drawSearchDestroyObjectives, getTeamColorHex, ThemeId } from './visuals';
 import * as juiceAudio from './juiceAudio';
 import { CombatFx } from './fx';
 import { sounds } from './audio';
@@ -305,12 +305,17 @@ export class CanvasRenderer {
     safeZone?: SafeZone,
     spectatedPlayerId?: string,
     grenades: ActiveGrenade[] = [],
-    freeCamPos?: { x: number; y: number } | null
+    freeCamPos?: { x: number; y: number } | null,
+    captureZones: CaptureZone[] = [],
+    companions: CompanionUnit[] = [],
+    searchDestroy?: SearchDestroyState,
+    gameMode: GameMode = 'ffa'
   ) {
     const ctx = this.ctx;
     const width = this.canvas.width;
     const height = this.canvas.height;
     const now = performance.now();
+    const worldClockNow = Date.now();
     const dt = this.lastRenderTime > 0 ? Math.min(0.05, Math.max(0.001, (now - this.lastRenderTime) / 1000)) : 0.016;
     this.lastRenderTime = now;
     const playerAlpha = 1 - Math.exp(-22 * dt);
@@ -349,12 +354,22 @@ export class CanvasRenderer {
     const localPlayer = players[localPlayerId];
     const isSpectating = !localPlayer || localPlayerId.startsWith('spec-');
 
-    // Determine target player for camera and fog of war: local player if alive, then spectated target, then any alive operative
+    // Determine target player for camera and fog of war:
+    // In Search & Destroy, dead players can ONLY spectate alive teammates!
+    const isSnDSpectatorLock = Boolean(localPlayer && !localPlayer.isAlive && gameMode === 'search_and_destroy' && localPlayer.team);
+    const spectatedCandidate = spectatedPlayerId ? players[spectatedPlayerId] : undefined;
+    const validSpectated = spectatedCandidate && spectatedCandidate.isAlive && (!isSnDSpectatorLock || spectatedCandidate.team === localPlayer?.team)
+      ? spectatedCandidate
+      : undefined;
+    const fallbackAlive = isSnDSpectatorLock
+      ? Object.values(players).find((p) => p.isAlive && p.team === localPlayer?.team)
+      : Object.values(players).find((p) => p.isAlive);
+
     const targetPlayer = (localPlayer && localPlayer.isAlive)
       ? localPlayer
-      : (spectatedPlayerId && players[spectatedPlayerId]?.isAlive)
-      ? players[spectatedPlayerId]
-      : (localPlayer || Object.values(players).find((p) => p.isAlive) || null);
+      : validSpectated
+      ? validSpectated
+      : (fallbackAlive || localPlayer || null);
 
     const targetInterp = targetPlayer ? this.interpPlayers.get(targetPlayer.id) : null;
     const targetPlayerX = targetInterp ? targetInterp.x : (targetPlayer?.x || 0);
@@ -417,9 +432,17 @@ export class CanvasRenderer {
     this.drawSplatterDecals(ctx);
     this.fx.drawGround(ctx, now);
 
-    // 2. Draw Battle Royale Safe Zone (Behind walls/props)
+    // 2. Draw Battle Royale Safe Zone, Capture Zones, & S&D Objectives (Behind walls/props)
     if (safeZone) {
       this.drawSafeZone(ctx, safeZone, now);
+    }
+    if (captureZones && captureZones.length > 0) {
+      for (const z of captureZones) {
+        drawCaptureZone(ctx, z, now, worldClockNow);
+      }
+    }
+    if (searchDestroy) {
+      drawSearchDestroyObjectives(ctx, searchDestroy, now, worldClockNow);
     }
 
     // 3. Draw Pickups
@@ -447,9 +470,14 @@ export class CanvasRenderer {
     // 9. Draw Bullets
     this.drawBullets(ctx, bullets);
 
-    // 9.5 Draw Active Flying Grenades
+    // 9.5 Draw Active Flying Grenades & Character Companions (Swords, Dark Spirits, Hounds)
     if (grenades && grenades.length > 0) {
       this.drawGrenades(ctx, grenades, now);
+    }
+    if (companions && companions.length > 0) {
+      for (const c of companions) {
+        drawCompanionUnit(ctx, c, now);
+      }
     }
 
     // 10. Draw Particles & Sparks
@@ -495,7 +523,9 @@ export class CanvasRenderer {
             let dAngle = Math.abs(angleToEnemy - localPlayer.angle);
             while (dAngle > Math.PI) dAngle = Math.PI * 2 - dAngle;
 
-            if (dAngle <= MAP_CONFIG.flashlightAngle / 2) {
+            const isOyekuVision = localPlayer.heroId === 'sniper' || localPlayer.heroId === 'valkyrie' || localPlayer.heroId === 'mirage' || localPlayer.heroId === 'raven';
+            const flashConeAngle = isOyekuVision ? MAP_CONFIG.flashlightAngle * 1.4 : MAP_CONFIG.flashlightAngle;
+            if (dAngle <= flashConeAngle / 2) {
               if (p.abilityActive?.type === 'camo') {
                 isDirectlyVisible = dist < 90 || p.isShooting;
               } else if (p.isInBush && !localPlayer.isInBush && !p.isShooting) {
@@ -866,8 +896,9 @@ export class CanvasRenderer {
 
   private drawFogOfWar(ctx: CanvasRenderingContext2D, localPlayer: PlayerState, walls: Wall[], screenW: number, screenH: number) {
     const heroDef = HERO_DEFINITIONS[localPlayer.heroId];
+    const isOyekuVision = localPlayer.heroId === 'sniper' || localPlayer.heroId === 'valkyrie' || localPlayer.heroId === 'mirage' || localPlayer.heroId === 'raven';
     const flashDist = Math.max(heroDef.fireRange * 1.2, MAP_CONFIG.flashlightDistance);
-    const flashAngle = MAP_CONFIG.flashlightAngle;
+    const flashAngle = isOyekuVision ? MAP_CONFIG.flashlightAngle * 1.4 : MAP_CONFIG.flashlightAngle;
     const periphDist = MAP_CONFIG.peripheralVisionDistance;
 
     // Save context to draw dark shroud overlay
@@ -1107,7 +1138,7 @@ export class CanvasRenderer {
     ctx.save();
     ctx.rotate(angle);
 
-    // 4. Custom Operative Sprite (Legs, Torso, Gear, Weapon, Headgear & Muzzle Flash)
+    // 4. Custom Warrior Sprite (Legs, Torso, Gear, Weapon, Headgear & Muzzle Flash)
     const kick = Math.max(this.fx.getRecoil(p.id), p.isShooting ? 1.5 : 0);
     ctx.translate(-kick * 0.3, 0);
     drawOperative(ctx, p.heroId, {
@@ -1116,9 +1147,21 @@ export class CanvasRenderer {
       recoil: -kick,
       now,
       isShooting: p.isShooting,
+      isDemonic: p.isDemonic,
       skinId: p.skinId,
     });
     ctx.translate(kick * 0.3, 0);
+
+    if (p.paralyzedUntil && p.paralyzedUntil > Date.now()) {
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(0, 0, rad + 8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     this.drawSkinOverlay(ctx, p, rad);
 
@@ -1166,18 +1209,18 @@ export class CanvasRenderer {
       ctx.fillRect(-barW / 2, barY - 5, barW * armorRatio, 3);
     }
 
-    // Status / Name Label
+    // Status / Name Label (never show [BOT] prefix!)
     if (p.isReloading) {
       ctx.fillStyle = '#fbbf24';
       ctx.font = 'bold 9px monospace';
       ctx.textAlign = 'center';
       ctx.fillText('RELOADING...', 0, barY - 10);
     } else {
-      ctx.fillStyle = isLocal ? '#38bdf8' : isTeammate ? '#4ade80' : '#f87171';
+      ctx.fillStyle = isLocal ? '#38bdf8' : isTeammate ? '#4ade80' : p.team ? getTeamColorHex(p.team) : '#f87171';
       ctx.font = isLocal ? 'bold 11px sans-serif' : '10px sans-serif';
       ctx.textAlign = 'center';
-      const teamTag = p.team ? (p.team === 'alpha' ? '[ALPHA] ' : '[BRAVO] ') : '';
-      const displayName = p.isBot ? `[BOT] ${teamTag}${p.name}` : `${teamTag}${p.name}`;
+      const teamTag = p.team ? `[${p.team.toUpperCase()}] ` : '';
+      const displayName = `${teamTag}${p.name}`;
       const labelY = barY - (p.maxArmor > 0 ? 10 : 8);
       ctx.fillText(displayName, 0, labelY);
       this.drawRankTag(ctx, p, displayName, labelY);

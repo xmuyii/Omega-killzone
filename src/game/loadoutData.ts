@@ -16,6 +16,8 @@ import {
   CoinBreakdownLine,
   MatchProgressInput,
   MatchProgressionSummary,
+  CombatSkillId,
+  CombatSkillDef,
 } from '../types/game';
 
 /**
@@ -36,7 +38,8 @@ export type WeaponTraitId =
   | 'life_siphon'
   | 'thermite_burn'
   | 'armor_melt'
-  | 'pierce';
+  | 'pierce'
+  | 'anti_armor';
 
 /** Data only — the combat engine must implement these hooks (see handover notes). */
 export const WEAPON_TRAIT_INFO: Record<WeaponTraitId, { name: string; text: string }> = {
@@ -47,12 +50,13 @@ export const WEAPON_TRAIT_INFO: Record<WeaponTraitId, { name: string; text: stri
   thermite_burn: { name: 'Thermite Burn', text: 'Pellets ignite targets for light damage over time.' },
   armor_melt: { name: 'Armor Melt', text: 'Hits deal +25% damage to armor.' },
   pierce: { name: 'Piercing Dart', text: 'Rounds pass through the first target hit.' },
+  anti_armor: { name: 'Anti-Hound Rounds', text: 'Bonus piercing damage vs Oyeku Metal Hounds & Turrets.' },
 };
 
 export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
   standard: {
     id: 'standard',
-    name: 'Ọmọ Ogun Standard Issue',
+    name: 'Standard Service Rifle',
     category: 'Stock Issue',
     cost: 0,
     damage: 65,
@@ -64,10 +68,11 @@ export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
     maxAmmo: 30,
     reloadTime: 1.6,
     color: '#38bdf8',
-    description: "The foot soldier's reliable service rifle. Every legend starts with one.",
-    specializedHeroName: 'All Classes (Baseline)',
+    description: "The foot warrior's reliable service rifle. Every legend starts with one.",
+    specializedHeroName: 'All Warriors (Baseline)',
     upgradeTier: 'Tier 1 • Stock Issue',
-    statBonusText: 'Standard baseline operative firepower',
+    statBonusText: 'Standard baseline warrior firepower (0.65× vs Armored Hounds)',
+    antiArmorMult: 0.65,
     juice: { shake: 1.2, hitStopMs: 0, tone: 'tick' },
   },
   ar15_elite: {
@@ -85,9 +90,10 @@ export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
     reloadTime: 1.35,
     color: '#06b6d4',
     description: 'Named for Ògúndá, the Odù of iron and cleared paths. Ported brake, extended mag, no wasted motion.',
-    specializedHeroName: 'Ọmọ Ògún / Assault',
+    specializedHeroName: 'Sunday Dagboru / Assault',
     upgradeTier: 'Tier 2 • SpecOps Enhanced',
     statBonusText: '+20% Damage • +25% Fire Rate • +6 Mag Capacity vs Stock',
+    antiArmorMult: 1.15,
     juice: { shake: 1.6, hitStopMs: 0, tone: 'tick' },
   },
   dual_smg: {
@@ -108,6 +114,7 @@ export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
     specializedHeroName: 'Èṣù Elégbára / Stalker',
     upgradeTier: 'Tier 2 • Akimbo SpecOps',
     statBonusText: '+100% Fire Rate (12/s) • 50 Round Drum Mag vs Stock SMG',
+    antiArmorMult: 1.0,
     juice: { shake: 1.0, hitStopMs: 0, tone: 'tick' },
   },
   dragonfire_shotgun: {
@@ -125,10 +132,11 @@ export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
     reloadTime: 1.4,
     color: '#f97316',
     description: 'Ààrá is thunder. Thermite flechettes that announce themselves before they arrive.',
-    specializedHeroName: 'Ọmọ Ààrá / Àgbà Ìrókò',
+    specializedHeroName: 'Jakiti Jagun / Shotgun',
     upgradeTier: 'Tier 2 • Heavy Breacher Spec',
-    statBonusText: '304 Burst Dmg (8 Pellets) • +35% Point-Blank Devastation',
-    traits: ['thermite_burn'],
+    statBonusText: '304 Burst Dmg (8 Pellets) • 1.75× Blast vs Metal Hounds',
+    traits: ['thermite_burn', 'anti_armor'],
+    antiArmorMult: 1.75,
     juice: { shake: 4.5, hitStopMs: 45, tone: 'thump' },
   },
   plasma_carbine: {
@@ -145,11 +153,12 @@ export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
     maxAmmo: 30,
     reloadTime: 1.6,
     color: '#3b82f6',
-    description: 'Òòrùn — the noon sun, bottled. Melts kinetic armor on contact.',
+    description: 'Òòrùn — the noon sun, bottled. Melts kinetic armor and robotic hounds on contact.',
     specializedHeroName: 'Egúngún / Mirage',
     upgradeTier: 'Tier 2 • Advanced Energy Spec',
-    statBonusText: '+48% Single-Shot Damage • Hyper-Velocity 1200 m/s',
-    traits: ['armor_melt'],
+    statBonusText: '+48% Single-Shot Damage • 1.85× vs Metal Hounds & Turrets',
+    traits: ['armor_melt', 'anti_armor'],
+    antiArmorMult: 1.85,
     juice: { shake: 2.2, hitStopMs: 20, tone: 'zap' },
   },
   void_railgun: {
@@ -167,10 +176,11 @@ export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
     reloadTime: 1.9,
     color: '#a855f7',
     description: 'Drawn from Òyèkú Méjì, the Odù of night. One dart across the whole sector; silence after.',
-    specializedHeroName: 'Ọdẹ Ọ̀ṣọ́ọ̀sì / Sniper',
+    specializedHeroName: 'Oyeku Okanran / Sniper',
     upgradeTier: 'Tier 3 • Sector Long-Range Hyper-Weapon',
-    statBonusText: '+60% Range (700px) • 185 Lethal Penetrator Damage',
-    traits: ['pierce'],
+    statBonusText: '185 Penetrator Dmg • 2.25× One-Tap Anti-Hound Plating',
+    traits: ['pierce', 'anti_armor'],
+    antiArmorMult: 2.25,
     juice: { shake: 6, hitStopMs: 60, tone: 'crack' },
   },
   arc_blaster: {
@@ -190,7 +200,9 @@ export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
     description: 'Edùn ará — the thunderstones of Ṣàngó, said to fall where lightning has struck. Twin synchronized arcs.',
     specializedHeroName: 'Ọya Ìyáńsán / Valkyrie',
     upgradeTier: 'Tier 2 • Prototype Shock Weapon',
-    statBonusText: 'Twin Synchronized Bolts (2x 115 Dmg) • Armor Arc Discharge',
+    statBonusText: 'Twin Bolts (2× 115 Dmg) • 1.90× EMP Surge vs Metal Hounds',
+    traits: ['anti_armor'],
+    antiArmorMult: 1.9,
     juice: { shake: 3, hitStopMs: 25, tone: 'zap' },
   },
   oshosi_arrowgun: {
@@ -208,10 +220,11 @@ export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
     reloadTime: 1.7,
     color: '#22c55e',
     description: "Ọ̀ṣọ́ọ̀sì, patron of hunters, never looses an arrow twice at the same target. Mark the prey, finish the hunt.",
-    specializedHeroName: 'Ojú Ọdẹ / Marksman',
+    specializedHeroName: 'Akanji Ekun / Marksman',
     upgradeTier: 'Tier 2 • Hunter’s Mark',
-    statBonusText: 'Marked Prey: hits mark a target (+12% damage from you for 3s)',
-    traits: ['marked_prey'],
+    statBonusText: 'Marked Prey (+12% Dmg) • 1.65× Precision vs Hounds',
+    traits: ['marked_prey', 'anti_armor'],
+    antiArmorMult: 1.65,
     juice: { shake: 3.2, hitStopMs: 30, tone: 'crack' },
   },
   ogun_lmg: {
@@ -229,10 +242,11 @@ export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
     reloadTime: 3.2,
     color: '#a8a29e',
     description: 'Struck on the anvil of Ògún, lord of iron. 100 rounds of suppressing hammer-fall.',
-    specializedHeroName: 'Àgbà Ìrókò / Titan',
+    specializedHeroName: 'Akanji Ekun / Heavy',
     upgradeTier: 'Tier 3 • Forge-Lord Heavy',
-    statBonusText: '100 Round Belt • Suppression slows targets 15%',
-    traits: ['suppress'],
+    statBonusText: '100 Round Belt • 2.0× Shreds Metal Hounds & Turrets',
+    traits: ['suppress', 'anti_armor'],
+    antiArmorMult: 2.0,
     juice: { shake: 2.4, hitStopMs: 10, tone: 'thump' },
   },
   sango_stormcaster: {
@@ -250,10 +264,11 @@ export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
     reloadTime: 1.8,
     color: '#fde047',
     description: 'Ṣàngó, king of Òyó, rides the storm. Each bolt jumps to the nearest enemy still standing.',
-    specializedHeroName: 'Ọmọ Ààrá / Shotgun',
+    specializedHeroName: 'Jakiti Jagun / Breacher',
     upgradeTier: 'Tier 3 • Royal Storm Weapon',
-    statBonusText: 'Chain Arc: 30% of damage jumps to a nearby enemy',
-    traits: ['chain_arc'],
+    statBonusText: 'Chain Arc (30% Jump) • 1.85× Overloads Robotic Hounds',
+    traits: ['chain_arc', 'anti_armor'],
+    antiArmorMult: 1.85,
     juice: { shake: 3.4, hitStopMs: 35, tone: 'zap' },
   },
   osun_brassgun: {
@@ -273,8 +288,9 @@ export const CUSTOM_WEAPONS: Record<WeaponId, CustomWeaponDef> = {
     description: 'Ọ̀ṣun’s river gives life where it flows. What you take from the enemy, the brass returns to you.',
     specializedHeroName: 'Ọ̀ṣun / Support',
     upgradeTier: 'Tier 2 • River-Blessed',
-    statBonusText: 'Siphon: 8% of damage dealt restores HP',
+    statBonusText: 'Siphon (8% Lifesteal) • 1.25× vs Metal Hounds',
     traits: ['life_siphon'],
+    antiArmorMult: 1.25,
     juice: { shake: 1.4, hitStopMs: 0, tone: 'ring' },
   },
 };
@@ -326,22 +342,22 @@ export const TURRET_CONFIG = {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// OPERATIVE LORE  (HeroId keys unchanged; these are display-layer additions)
+// WARRIOR LORE  (HeroId keys unchanged; display layer uses 4 lead warriors)
 // ─────────────────────────────────────────────────────────────────────────────
 
 export const HERO_LORE: Record<HeroId, { callsign: string; epithet: string; lore: string }> = {
-  assault: { callsign: 'Ọmọ Ògún', epithet: 'Child of Iron', lore: 'Front-line breaker who walks the path Ògún cleared.' },
-  sniper: { callsign: 'Ọdẹ Ọ̀ṣọ́ọ̀sì', epithet: 'The Patient Arrow', lore: 'One shot, one breath. The hunter wastes neither.' },
-  shotgun: { callsign: 'Ọmọ Ààrá', epithet: 'Child of Thunder', lore: 'Arrives after the sound, leaves before the smoke clears.' },
-  marksman: { callsign: 'Ojú Ọdẹ', epithet: "The Hunter's Eye", lore: 'Reads the bush the way a babaláwo reads the opón.' },
-  titan: { callsign: 'Àgbà Ìrókò', epithet: 'Elder Iroko', lore: 'Rooted, ancient, and not moving for anyone.' },
-  stalker: { callsign: 'Èṣù Elégbára', epithet: 'Crossroads Walker', lore: 'Every path is his path. Every ambush is a courtesy.' },
-  valkyrie: { callsign: 'Ọya Ìyáńsán', epithet: 'Mother of Nine Winds', lore: 'The storm that clears the field and keeps the dead.' },
-  bastion: { callsign: 'Ògbóni', epithet: 'Keeper of the Earth', lore: 'Holds ground the way elders hold council.' },
-  mirage: { callsign: 'Egúngún', epithet: 'The Returned Ancestor', lore: 'Steps out of the cloth, and the field remembers the dead.' },
-  sparkle: { callsign: 'Ọ̀ṣun', epithet: "River's Grace", lore: 'Sweet water, gold, and a mercy that cuts.' },
-  firefly: { callsign: 'Ìmọ́lẹ̀', epithet: 'Lantern-Bearer', lore: 'Carries the light into the places the enemy hides.' },
-  raven: { callsign: 'Ẹyẹ Òru', epithet: 'Night Bird', lore: 'A message from the dark, delivered once.' },
+  assault: { callsign: 'Sunday Dagboru', epithet: 'Royal Coral Commander', lore: 'Beaded commander wielding the AK-47 and twin throwing swords on the path Ògún cleared.' },
+  sniper: { callsign: 'Oyeku Okanran', epithet: 'Silent Hound Hunter', lore: 'Silent steps, wide sightline, shadow warp, and twin metallic red-eyed hounds.' },
+  shotgun: { callsign: 'Jakiti Jagun', epithet: 'Obatala & Dark Spirit', lore: 'White-robed warden whose demonic armor awakens in close combat, calling forth Dark Spirit Ghosts.' },
+  marksman: { callsign: 'Akanji Ekun', epithet: 'Leopard Pelt Marksman', lore: 'Clad in flowing leopard skin, he tracks the arena with deadly precision and agile bursts.' },
+  titan: { callsign: 'Akanji Ekun', epithet: 'Leopard Pelt Marksman', lore: 'Rooted, fearless, and unwavering behind his kinetic barrier.' },
+  stalker: { callsign: 'Sunday Dagboru', epithet: 'Royal Coral Commander', lore: 'Every flank is his path. Twin swords answer every ambush.' },
+  valkyrie: { callsign: 'Oyeku Okanran', epithet: 'Silent Hound Hunter', lore: 'Strikes unseen and unleashes iron hounds across the sector.' },
+  bastion: { callsign: 'Akanji Ekun', epithet: 'Leopard Pelt Marksman', lore: 'Holds strategic capture zones the way elders hold council.' },
+  mirage: { callsign: 'Oyeku Okanran', epithet: 'Silent Hound Hunter', lore: 'Steps through shadow warp before a shot rings out.' },
+  sparkle: { callsign: 'Jakiti Jagun', epithet: 'Obatala & Dark Spirit', lore: 'Moves in white cloth until battle turns dark and spirits walk the field.' },
+  firefly: { callsign: 'Sunday Dagboru', epithet: 'Royal Coral Commander', lore: 'Leads the frontline charge with AK-47 bursts and royal steel.' },
+  raven: { callsign: 'Oyeku Okanran', epithet: 'Silent Hound Hunter', lore: 'A silent watcher from the shadows.' },
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -618,7 +634,7 @@ const EMBLEMS: CosmeticDef[] = ODU_MEJI.map((o) =>
     RARITY_COLORS[EMBLEM_RARITY[o.key]],
     '#05070f',
     EMBLEM_UNLOCKS[o.key],
-    `${o.theme}. Worn beside your callsign.`,
+    `${o.theme}. Worn beside your Obara profile.`,
     o.pattern
   )
 );
@@ -757,9 +773,97 @@ export function getDailyQuests(dayKey: string): QuestDef[] {
 // PURE PROGRESSION LOGIC  (shared by client + server)
 // ─────────────────────────────────────────────────────────────────────────────
 
+export const MAX_EQUIPPED_SKILLS = 2;
+
+export const COMBAT_SKILLS: CombatSkillDef[] = [
+  {
+    id: 'osun_fury',
+    name: 'Ọ̀ṣun Fury',
+    yoruba: 'Ìbínú Ọ̀ṣun',
+    archetype: 'Slayer',
+    recommendedModes: ['ffa', 'tdm', 'tdm_warzone'],
+    unlockLevel: 1,
+    unlockCost: 0,
+    color: '#f59e0b',
+    summary: 'Built for aggressive duelists chaining eliminations across crowded lanes.',
+    effectLines: ['+18% Reload Speed', '+15% Movement Surge for 3s after any elimination'],
+  },
+  {
+    id: 'ogun_ironbreaker',
+    name: 'Ògún Ironbreaker',
+    yoruba: 'Agbára Irin Ògún',
+    archetype: 'Anti-Armor',
+    recommendedModes: ['ffa', 'tdm', 'tdm_warzone', 'br', 'search_and_destroy'],
+    unlockLevel: 1,
+    unlockCost: 0,
+    color: '#38bdf8',
+    summary: 'Hardened rounds forged for shredding Oyeku Metal Hounds, Dark Spirits & Sentry Turrets.',
+    effectLines: ['+65% Weapon Damage vs Metal Hounds, Dark Spirits & Turrets', '+20% Grenade Blast Damage'],
+  },
+  {
+    id: 'ase_capturer',
+    name: 'Àṣẹ Zonekeeper',
+    yoruba: 'Olùṣọ́ Agbègbè',
+    archetype: 'Objective',
+    recommendedModes: ['tdm', 'tdm_warzone', 'search_and_destroy'],
+    unlockLevel: 2,
+    unlockCost: 150,
+    color: '#10b981',
+    summary: 'Anchors Capture Zones A–H and holds contested ground under sustained fire.',
+    effectLines: ['+40% Zone Capture & Neutralize Speed', 'Regenerate +12 HP/s while inside active Capture Zones'],
+  },
+  {
+    id: 'okunkun_phantom',
+    name: 'Òkùnkùn Phantom',
+    yoruba: 'Òjìji Òru',
+    archetype: 'Stealth',
+    recommendedModes: ['search_and_destroy', 'br', 'ffa'],
+    unlockLevel: 4,
+    unlockCost: 240,
+    color: '#a855f7',
+    summary: 'Flanking doctrine that suppresses sound echoes and closes angles unseen.',
+    effectLines: ['-45% Footstep Echo Detection Radius', '+12% Base Sprint & Strafe Speed'],
+  },
+  {
+    id: 'isegun_vanguard',
+    name: 'Ìṣẹ́gun Vanguard',
+    yoruba: 'Apata Ìṣẹ́gun',
+    archetype: 'Juggernaut',
+    recommendedModes: ['br', 'tdm_warzone', 'tdm'],
+    unlockLevel: 6,
+    unlockCost: 340,
+    color: '#f97316',
+    summary: 'Heavy frontline plating suited for last-warrior survival and prolonged firefights.',
+    effectLines: ['+100 Bonus Max Armor on spawn', '+25% Stronger Health & Armor Pickups'],
+  },
+  {
+    id: 'alagbede_tech',
+    name: 'Alágbẹ̀dẹ Tactician',
+    yoruba: 'Ọgbọ́n Alágbẹ̀dẹ',
+    archetype: 'Tactician',
+    recommendedModes: ['search_and_destroy', 'tdm', 'ffa'],
+    unlockLevel: 8,
+    unlockCost: 420,
+    color: '#ec4899',
+    summary: 'Accelerates warrior signature powers and expands explosive utility per life.',
+    effectLines: ['-22% Signature Ability Cooldown', '+1 Bonus Frag Grenade [G] every spawn'],
+  },
+];
+
+export const COMBAT_SKILL_MAP: Record<CombatSkillId, CombatSkillDef> = Object.fromEntries(
+  COMBAT_SKILLS.map((s) => [s.id, s])
+) as Record<CombatSkillId, CombatSkillDef>;
+
+export const DEFAULT_UNLOCKED_SKILLS: CombatSkillId[] = ['osun_fury', 'ogun_ironbreaker'];
+export const DEFAULT_EQUIPPED_SKILLS: CombatSkillId[] = ['osun_fury', 'ogun_ironbreaker'];
+
+export function autoUnlockSkillIds(level: number): CombatSkillId[] {
+  return COMBAT_SKILLS.filter((s) => s.unlockCost === 0 && level >= s.unlockLevel).map((s) => s.id);
+}
+
 const emptyCareer = (): CareerStats => ({
   kills: 0, assists: 0, wins: 0, matches: 0, score: 0,
-  ffa_matches: 0, tdm_matches: 0, br_matches: 0, training_matches: 0,
+  ffa_matches: 0, tdm_matches: 0, tdm_warzone_matches: 0, br_matches: 0, snd_matches: 0, training_matches: 0,
   deaths: 0, xpEarned: 0,
 });
 
@@ -771,6 +875,8 @@ export function defaultProgression(now = Date.now()): ProgressionState {
     rankTier: 'omo_ogun',
     unlockedCosmetics: [...DEFAULT_UNLOCKED],
     equipped: { ...DEFAULT_EQUIPPED },
+    unlockedSkills: [...DEFAULT_UNLOCKED_SKILLS],
+    equippedSkills: [...DEFAULT_EQUIPPED_SKILLS],
     badges: [],
     career: emptyCareer(),
     quests: { dayKey: dayKeyOf(now), daily: {}, dailyClaimed: [], careerClaimed: [], streakDays: 0, lastPlayDayKey: '' },
@@ -802,6 +908,18 @@ export function normalizeProgression(raw: unknown): ProgressionState {
   const owned = (id: unknown, slot: CosmeticSlot, fb: string): string =>
     typeof id === 'string' && unlocked.has(id) && COSMETIC_MAP[id]?.slot === slot ? id : fb;
 
+  const unlockedSkillSet = new Set<CombatSkillId>([
+    ...DEFAULT_UNLOCKED_SKILLS,
+    ...autoUnlockSkillIds(level),
+    ...(strArr(r.unlockedSkills).filter((id): id is CombatSkillId => Boolean(COMBAT_SKILL_MAP[id as CombatSkillId]))),
+  ]);
+  const rawEquippedSkills = strArr(r.equippedSkills).filter(
+    (id): id is CombatSkillId => Boolean(COMBAT_SKILL_MAP[id as CombatSkillId] && unlockedSkillSet.has(id as CombatSkillId))
+  );
+  const equippedSkills: CombatSkillId[] = Array.isArray(r.equippedSkills)
+    ? [...new Set(rawEquippedSkills)].slice(0, MAX_EQUIPPED_SKILLS)
+    : [...DEFAULT_EQUIPPED_SKILLS];
+
   return {
     version: 1,
     xp,
@@ -814,6 +932,8 @@ export function normalizeProgression(raw: unknown): ProgressionState {
       emblemId: owned(r.equipped?.emblemId, 'emblem', DEFAULT_EQUIPPED.emblemId),
       camoId: owned(r.equipped?.camoId, 'camo', DEFAULT_EQUIPPED.camoId),
     },
+    unlockedSkills: [...unlockedSkillSet],
+    equippedSkills,
     badges: strArr(r.badges),
     career,
     quests: {
@@ -904,7 +1024,14 @@ export function addXp(state: ProgressionState, amount: number): AddXpResult {
   };
 }
 
-const MODE_XP_MULT: Record<string, number> = { ffa: 1, tdm: 1.1, br: 1.15, training: 0.5 };
+const MODE_XP_MULT: Record<string, number> = {
+  ffa: 1,
+  tdm: 1.1,
+  tdm_warzone: 1.2,
+  br: 1.15,
+  search_and_destroy: 1.25,
+  training: 0.5,
+};
 
 export function computeMatchXp(
   input: MatchProgressInput,
@@ -966,7 +1093,9 @@ export function computeMatchProgression(
     score,
     ffa_matches: mode === 'ffa' ? 1 : 0,
     tdm_matches: mode === 'tdm' ? 1 : 0,
+    tdm_warzone_matches: mode === 'tdm_warzone' ? 1 : 0,
     br_matches: mode === 'br' ? 1 : 0,
+    snd_matches: mode === 'search_and_destroy' ? 1 : 0,
     training_matches: mode === 'training' ? 1 : 0,
   };
 
@@ -1119,6 +1248,58 @@ export function equipCosmeticPure(
   if (!def) return { ok: false, error: 'Unknown cosmetic.' };
   if (!state.unlockedCosmetics.includes(id)) return { ok: false, error: 'Not unlocked.' };
   return { ok: true, state: { ...state, equipped: { ...state.equipped, [SLOT_KEY[def.slot]]: id }, updatedAt: Date.now() } };
+}
+
+export function checkSkillUnlock(
+  state: ProgressionState,
+  id: string
+): { ok: boolean; error?: string; cost: number } {
+  const def = COMBAT_SKILL_MAP[id as CombatSkillId];
+  if (!def) return { ok: false, error: 'Unknown combat skill.', cost: 0 };
+  if (state.unlockedSkills.includes(def.id)) return { ok: true, cost: 0 };
+  if (state.level < def.unlockLevel) {
+    return { ok: false, error: `Reach Level ${def.unlockLevel} to unlock ${def.name}.`, cost: 0 };
+  }
+  return { ok: true, cost: def.unlockCost };
+}
+
+export function unlockSkillPure(
+  state: ProgressionState,
+  id: string
+): { ok: true; state: ProgressionState; cost: number } | { ok: false; error: string } {
+  const check = checkSkillUnlock(state, id);
+  if (!check.ok) return { ok: false, error: check.error || 'Locked.' };
+  const skillId = id as CombatSkillId;
+  if (state.unlockedSkills.includes(skillId)) return { ok: true, state, cost: 0 };
+  return {
+    ok: true,
+    cost: check.cost,
+    state: {
+      ...state,
+      unlockedSkills: [...state.unlockedSkills, skillId],
+      updatedAt: Date.now(),
+    },
+  };
+}
+
+export function setEquippedSkillsPure(
+  state: ProgressionState,
+  skills: CombatSkillId[]
+): { ok: true; state: ProgressionState } | { ok: false; error: string } {
+  const cleaned = [...new Set(skills)].filter(
+    (id) => Boolean(COMBAT_SKILL_MAP[id]) && state.unlockedSkills.includes(id)
+  );
+  if (cleaned.length > MAX_EQUIPPED_SKILLS) {
+    return { ok: false, error: `Maximum ${MAX_EQUIPPED_SKILLS} combat skills can be equipped.` };
+  }
+  return {
+    ok: true,
+    state: {
+      ...state,
+      equippedSkills: cleaned,
+      updatedAt: Date.now(),
+    },
+  };
 }
 
 export function countClaimable(state: ProgressionState): number {
@@ -1357,7 +1538,12 @@ export function subscribeProgression(cb: () => void): () => void {
 export function adoptServerProgression(server: unknown): ProgressionState {
   const s = normalizeProgression(server);
   const local = getProgression();
-  const merged = normalizeProgression({ ...s, unlockedCosmetics: [...new Set([...s.unlockedCosmetics, ...local.unlockedCosmetics])] });
+  const merged = normalizeProgression({
+    ...s,
+    unlockedCosmetics: [...new Set([...s.unlockedCosmetics, ...local.unlockedCosmetics])],
+    unlockedSkills: [...new Set([...s.unlockedSkills, ...local.unlockedSkills])],
+    equippedSkills: s.equippedSkills.length > 0 ? s.equippedSkills : local.equippedSkills,
+  });
   saveProgression(merged);
   return merged;
 }
@@ -1395,3 +1581,35 @@ export function equipCosmetic(id: string): { ok: boolean; error?: string } {
 }
 
 export const getEquippedCosmetics = (): EquippedCosmetics => getProgression().equipped;
+
+export const getEquippedSkills = (): CombatSkillId[] => getProgression().equippedSkills;
+
+export function unlockCombatSkill(id: CombatSkillId): { ok: boolean; error?: string; equippedSkills?: CombatSkillId[] } {
+  const prev = getProgression();
+  const res = unlockSkillPure(prev, id);
+  if (!res.ok) return { ok: false, error: 'error' in res ? res.error : 'Locked.' };
+  if (res.cost > 0 && !spendPlayerCoins(res.cost)) return { ok: false, error: 'Not enough coins.' };
+  let nextState = res.state;
+  if (nextState.equippedSkills.length < MAX_EQUIPPED_SKILLS && !nextState.equippedSkills.includes(id)) {
+    const eq = setEquippedSkillsPure(nextState, [...nextState.equippedSkills, id]);
+    if (eq.ok) nextState = eq.state;
+  }
+  saveProgression(nextState);
+  return { ok: true, equippedSkills: nextState.equippedSkills };
+}
+
+export function setEquippedSkillsLocal(skills: CombatSkillId[]): { ok: boolean; error?: string; equippedSkills?: CombatSkillId[] } {
+  const res = setEquippedSkillsPure(getProgression(), skills);
+  if (!res.ok) return { ok: false, error: 'error' in res ? res.error : 'Unable to equip skills.' };
+  saveProgression(res.state);
+  return { ok: true, equippedSkills: res.state.equippedSkills };
+}
+
+export function hasSkill(
+  playerOrSkills: { skills?: CombatSkillId[] } | CombatSkillId[] | undefined | null,
+  id: CombatSkillId
+): boolean {
+  if (!playerOrSkills) return false;
+  if (Array.isArray(playerOrSkills)) return playerOrSkills.includes(id);
+  return Boolean(playerOrSkills.skills?.includes(id));
+}

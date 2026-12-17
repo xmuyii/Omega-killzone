@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import {
   Radio,
   Coins,
@@ -20,7 +21,8 @@ import {
   Check,
   Compass,
   BookOpen,
-  Gamepad2
+  Gamepad2,
+  Bug
 } from 'lucide-react';
 import { HeroDefinition } from '../types/game';
 
@@ -49,6 +51,9 @@ interface TacticalSATModalProps {
   onReturnToMenu?: () => void;
   onOpenCalibration?: () => void;
   onOpenHowToPlay?: () => void;
+  onOpenBugReport?: () => void;
+  onOpenSkills?: () => void;
+  equippedSkillsCount?: number;
   streamlinedHud: boolean;
   onToggleStreamlinedHud: () => void;
 }
@@ -78,14 +83,23 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
   onReturnToMenu,
   onOpenCalibration,
   onOpenHowToPlay,
+  onOpenBugReport,
+  onOpenSkills,
+  equippedSkillsCount = 0,
   streamlinedHud,
   onToggleStreamlinedHud,
 }) => {
   if (!isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 touch-pan-y overscroll-contain animate-in fade-in duration-150">
-      <div className="bg-[#0a0f1d] border-2 border-sky-500/60 rounded-xl max-w-2xl w-full flex flex-col max-h-[90dvh] shadow-[0_0_50px_rgba(56,189,248,0.35)] text-white overflow-hidden">
+  return createPortal(
+    <div
+      onWheel={(e) => e.stopPropagation()}
+      className="fixed inset-0 z-[70] pointer-events-auto bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 touch-pan-y overscroll-contain animate-in fade-in duration-150"
+    >
+      <div
+        onWheel={(e) => e.stopPropagation()}
+        className="bg-[#0a0f1d] border-2 border-sky-500/60 rounded-xl max-w-2xl w-full flex flex-col max-h-[90dvh] shadow-[0_0_50px_rgba(56,189,248,0.35)] text-white overflow-hidden pointer-events-auto"
+      >
         {/* Terminal Header */}
         <div className="px-4 sm:px-5 py-3.5 border-b border-sky-500/30 bg-slate-950/90 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -191,12 +205,12 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
             </div>
           </div>
 
-          {/* Operative Identity & Account */}
+          {/* Obara Identity & Account */}
           <div className="bg-slate-900/80 border border-slate-700 rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <div className="flex items-center gap-2 text-sm font-bold text-sky-400">
                 <User className="w-4 h-4" />
-                <span>OPERATIVE CALLSIGN &amp; ACCOUNT</span>
+                <span>OBARA PROFILE &amp; ACCOUNT</span>
               </div>
               <button
                 onClick={() => {
@@ -206,17 +220,17 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
                 className="px-3 py-1 rounded bg-sky-500 hover:bg-sky-400 text-black font-mono font-black text-xs uppercase flex items-center gap-1.5 transition-all shadow-md cursor-pointer"
               >
                 <Shield className="w-3.5 h-3.5" />
-                <span>OPERATIVE ACCOUNT / PIN</span>
+                <span>OBARA ACCOUNT / PIN</span>
               </button>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
               <div>
-                <span className="text-slate-400">ACTIVE CALLSIGN: </span>
+                <span className="text-slate-400">WARRIOR NAME: </span>
                 <span className="text-white font-black">{callsign}</span>
               </div>
               <div>
-                <span className="text-slate-400">EQUIPPED OPERATIVE: </span>
+                <span className="text-slate-400">ACTIVE WARRIOR: </span>
                 <span className="text-amber-400 font-bold">{hero.name}</span>
               </div>
               <div>
@@ -249,7 +263,7 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
             >
               <Users className="w-4 h-4 text-sky-400 mb-1 group-hover:scale-110 transition-transform" />
               <div className="text-[11px] font-bold text-white uppercase">Arena Roster</div>
-              <div className="text-[9px] text-slate-400">Solo Run vs AI Bots</div>
+              <div className="text-[9px] text-slate-400">Match Warriors &amp; Rival Crews</div>
             </button>
 
             <button
@@ -264,6 +278,20 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
               <div className="text-[11px] font-bold text-white uppercase">Combat Audio</div>
               <div className="text-[9px] text-slate-400">{isMuted ? 'Muted (M)' : 'Active (M)'}</div>
             </button>
+
+            {onOpenSkills && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onOpenSkills();
+                }}
+                className="p-3 bg-slate-900 hover:bg-slate-800 border border-amber-500/40 hover:border-amber-400 rounded-lg text-left transition-all cursor-pointer group"
+              >
+                <Zap className="w-4 h-4 text-amber-400 mb-1 group-hover:scale-110 transition-transform" />
+                <div className="text-[11px] font-bold text-white uppercase">Combat Skills</div>
+                <div className="text-[9px] text-amber-300">{equippedSkillsCount}/2 Equipped</div>
+              </button>
+            )}
 
             {onOpenCalibration && (
               <button
@@ -290,6 +318,20 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
                 <BookOpen className="w-4 h-4 text-amber-400 mb-1 group-hover:scale-110 transition-transform" />
                 <div className="text-[11px] font-bold text-white uppercase">How to Play</div>
                 <div className="text-[9px] text-slate-400">Combat & Rules Guide</div>
+              </button>
+            )}
+
+            {onOpenBugReport && (
+              <button
+                onClick={() => {
+                  onClose();
+                  onOpenBugReport();
+                }}
+                className="p-3 bg-slate-900 hover:bg-slate-800 border border-amber-500/40 hover:border-amber-400 rounded-lg text-left transition-all cursor-pointer group"
+              >
+                <Bug className="w-4 h-4 text-amber-400 mb-1 group-hover:scale-110 transition-transform" />
+                <div className="text-[11px] font-bold text-white uppercase">Report a Bug</div>
+                <div className="text-[9px] text-slate-400">Send Issue &amp; Device Info</div>
               </button>
             )}
 
@@ -352,6 +394,7 @@ export const TacticalSATModal: React.FC<TacticalSATModalProps> = ({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

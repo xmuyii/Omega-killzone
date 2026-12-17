@@ -5,16 +5,26 @@ import { Shield, Zap, Crosshair, Heart, Gauge, Flame, Radio, Bomb, Ghost, Shield
 
 interface HeroSelectModalProps {
   currentHeroId: HeroId;
+  pendingHeroId?: HeroId;
+  isLockedAlive?: boolean;
   onSelectHero: (heroId: HeroId) => void;
   onClose: () => void;
 }
 
-export const HeroSelectModal: React.FC<HeroSelectModalProps> = ({ currentHeroId, onSelectHero, onClose }) => {
+export const HeroSelectModal: React.FC<HeroSelectModalProps> = ({
+  currentHeroId,
+  pendingHeroId,
+  isLockedAlive = false,
+  onSelectHero,
+  onClose,
+}) => {
   const [selectedId, setSelectedId] = React.useState<HeroId>(() => {
-    if (currentHeroId === 'titan' || currentHeroId === 'stalker') return 'assault';
-    if (currentHeroId === 'valkyrie' || currentHeroId === 'mirage') return 'sniper';
-    if (currentHeroId === 'bastion') return 'marksman';
-    if (['sniper', 'shotgun', 'assault', 'marksman'].includes(currentHeroId)) return currentHeroId;
+    const startId = pendingHeroId || currentHeroId;
+    if (startId === 'titan' || startId === 'stalker') return 'assault';
+    if (startId === 'valkyrie' || startId === 'mirage' || startId === 'raven') return 'sniper';
+    if (startId === 'sparkle') return 'shotgun';
+    if (startId === 'bastion') return 'marksman';
+    if (['sniper', 'shotgun', 'assault', 'marksman'].includes(startId)) return startId;
     return 'assault';
   });
   
@@ -60,10 +70,10 @@ export const HeroSelectModal: React.FC<HeroSelectModalProps> = ({ currentHeroId,
         <div className="flex items-center justify-between px-4 sm:px-6 py-4 border-b border-slate-800 bg-[#050506]/70 shrink-0">
           <div>
             <div className="text-[10px] uppercase tracking-widest text-amber-500 font-bold mb-0.5">
-              Tactical Operative Registry
+              Oyeku Warrior Registry
             </div>
             <h2 className="text-xl font-black italic tracking-tight text-white flex items-center gap-2">
-              <span>SELECT COMBAT OPERATIVE</span>
+              <span>SELECT COMBAT WARRIOR</span>
             </h2>
           </div>
           <button
@@ -261,12 +271,22 @@ export const HeroSelectModal: React.FC<HeroSelectModalProps> = ({ currentHeroId,
               </div>
             </div>
 
+            {isLockedAlive && (
+              <div className="mb-3 px-3 py-2 rounded-lg bg-amber-950/60 border border-amber-500/50 text-[11px] font-mono text-amber-200 leading-snug">
+                Respawn-Only Lock Active: Selecting a Warrior queues the swap for your next respawn.
+              </div>
+            )}
+
             {/* Select / Deploy Button */}
             <button
               onClick={handleConfirm}
               className="w-full py-3.5 bg-amber-500 hover:bg-amber-400 border border-amber-400 text-black font-black text-sm tracking-wider rounded-lg shadow-[0_0_20px_rgba(245,158,11,0.4)] transition-all transform active:scale-98 cursor-pointer flex items-center justify-center gap-2"
             >
-              <span>DEPLOY AS {activeHero.name.toUpperCase()}</span>
+              <span>
+                {isLockedAlive
+                  ? `QUEUE ON NEXT RESPAWN: ${activeHero.name.toUpperCase()}`
+                  : `DEPLOY AS ${activeHero.name.toUpperCase()}`}
+              </span>
             </button>
           </div>
         </div>

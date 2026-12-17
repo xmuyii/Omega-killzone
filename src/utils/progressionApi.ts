@@ -1,5 +1,5 @@
 import { adoptServerProgression, getProgression, saveProgression } from '../game/loadoutData';
-import { ProgressionState, QuestKind } from '../types/game';
+import { CombatSkillId, ProgressionState, QuestKind } from '../types/game';
 
 /**
  * Best-effort server sync. Call setProgressionAuthToken(token) after sign-in
@@ -38,6 +38,12 @@ export async function pushClaim(kind: QuestKind, id: string | number) {
 
 export async function pushCosmetics(payload: { unlock?: string; equip?: string }) {
   const json = await call('POST', '/api/progression/cosmetics', payload);
+  if (json?.success && json.progression) adoptServerProgression(json.progression);
+  return json;
+}
+
+export async function pushSkills(payload: { unlock?: CombatSkillId; equip?: CombatSkillId[] }) {
+  const json = await call('POST', '/api/progression/skills', payload);
   if (json?.success && json.progression) adoptServerProgression(json.progression);
   return json;
 }

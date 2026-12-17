@@ -1,4 +1,4 @@
-import type { Bush, HeroId, Wall } from '../types/game';
+import type { Bush, CaptureZone, CompanionUnit, HeroId, SearchDestroyState, TeamId, Wall } from '../types/game';
 import { MAP_CONFIG } from './constants';
 import { skinArchetypeForHero, type SkinArchetype } from './progression';
 
@@ -791,10 +791,10 @@ export function drawThemedBush(ctx: CanvasRenderingContext2D, theme: ThemeId, b:
 export type Archetype = SkinArchetype;
 
 export const OPERATIVE_INFO: Record<Archetype, { name: string; title: string; patron: string; weapon: string }> = {
-  ode: { name: 'Ọdẹ', title: 'The Hunter', patron: 'Ọ̀ṣọ́ọ̀sì', weapon: 'Ọfà Ọ̀ṣọ́ọ̀sì' },
-  alagbede: { name: 'Alágbẹ̀dẹ', title: 'The Blacksmith', patron: 'Ògún', weapon: 'Ibọn Ògún' },
-  eso: { name: 'Eṣo', title: 'Imperial Cavalry', patron: 'Ṣàngó', weapon: 'Àrá Ṣàngó' },
-  omooya: { name: 'Ọmọ Ọya', title: 'Child of the Storm', patron: 'Ọya', weapon: 'Ìjì Ọya' },
+  ode: { name: 'Oyeku Okanran', title: 'Shadow Hound Sniper', patron: 'Òyèkú', weapon: 'Oyeku Long-Rifle' },
+  alagbede: { name: 'Jakiti Jagun', title: 'Obatala & Dark Spirit Warden', patron: 'Ọbàtálá', weapon: 'Ààrá Staff & Scatter 12G' },
+  eso: { name: 'Sunday Dagboru', title: 'Royal Bead Commander', patron: 'Ògún', weapon: 'Dagboru AK-47 Rifle' },
+  omooya: { name: 'Akanji Ekun', title: 'Leopard Pelt Marksman', patron: 'Ẹkùn', weapon: 'Ekun Precision MK-14' },
 };
 
 /** Maps every HeroId (including the legacy aliases) onto one of the four archetypes. */
@@ -947,6 +947,7 @@ export interface OperativeOpts {
   recoil: number;
   now: number;
   isShooting: boolean;
+  isDemonic?: boolean;
   /** e.g. 'eso.alaari'. Unknown or mismatched ids fall back to the default skin. */
   skinId?: string;
 }
@@ -1108,180 +1109,227 @@ function rect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h:
   ctx.fill();
 }
 
-// ---- Ode: the hunter (sniper) --------------------------------------------
+// ---- Oyeku Okanran (sniper) ------------------------------------------------
 
 function drawOde(ctx: CanvasRenderingContext2D, o: OperativeOpts, K: SkinPalette): number {
   const { rad, recoil, now } = o;
   const skin = K.skin;
   const shade = K.skinShade;
   legs(ctx, rad, o.stride, K.legs, K.boots);
-  torso(ctx, rad * 0.62, rad * 0.98, K.cloth1, K.cloth2);
+  torso(ctx, rad * 0.62, rad * 0.98, '#17251d', '#0b1410');
 
-  // leaf mantle on the shoulders
-  const sway = Math.sin(now * 0.002) * 0.08;
+  // Silent-step dark forest cloak & hunter hood trim
+  const sway = Math.sin(now * 0.002) * 0.07;
   for (const side of [-1, 1]) {
-    for (let i = 0; i < 5; i++) {
-      ctx.fillStyle = [K.mantle1, K.mantle2, K.mantle3][i % 3];
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = i % 2 === 0 ? '#112219' : K.mantle3;
       ctx.beginPath();
-      ctx.ellipse(-3 - i * 1.8, side * (rad * 0.62 + i * 1.7), 6.5, 2.7, side * (0.7 - i * 0.12) + sway, 0, TAU);
+      ctx.ellipse(-4 - i * 1.8, side * (rad * 0.6 + i * 1.7), 6.2, 2.6, side * (0.68 - i * 0.1) + sway, 0, TAU);
       ctx.fill();
     }
   }
 
-  // hunter's bandolier with cowries and charm pouches
+  // Hunter bandolier with cowrie charms
   ctx.strokeStyle = K.leather;
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 3.6;
   ctx.beginPath();
   ctx.moveTo(-rad * 0.35, -rad * 0.82);
   ctx.lineTo(rad * 0.3, rad * 0.8);
   ctx.stroke();
   ctx.fillStyle = K.bone;
-  for (let i = 0; i < 5; i++) {
-    const t = 0.1 + i * 0.2;
+  for (let i = 0; i < 4; i++) {
+    const t = 0.15 + i * 0.22;
     ctx.beginPath();
-    ctx.ellipse(-rad * 0.35 + rad * 0.65 * t, -rad * 0.82 + rad * 1.62 * t, 1.7, 1.2, 1.1, 0, TAU);
+    ctx.ellipse(-rad * 0.35 + rad * 0.65 * t, -rad * 0.82 + rad * 1.62 * t, 1.6, 1.1, 1.1, 0, TAU);
     ctx.fill();
   }
-  rect(ctx, rad * 0.05, rad * 0.35, 6, 5, K.leather2, 1.5);
-  rect(ctx, -rad * 0.15, -rad * 0.15, 6, 5, K.leather2, 1.5);
 
-  arm(ctx, 2, -rad * 0.86, rad * 1.3, -rad * 0.1, K.cloth1, skin);
-  arm(ctx, 2, rad * 0.86, rad * 0.5, rad * 0.12, K.cloth1, skin);
+  arm(ctx, 2, -rad * 0.86, rad * 1.32, -rad * 0.1, '#17251d', skin);
+  arm(ctx, 2, rad * 0.86, rad * 0.5, rad * 0.12, '#17251d', skin);
 
-  // Ọfà Ọ̀ṣọ́ọ̀sì: long wooden-stock rifle, brass bands, emerald scope lens
-  rect(ctx, rad * 0.05 + recoil, -3.4, rad * 0.75, 6.8, K.wood, 2);
-  rect(ctx, rad * 0.75 + recoil, -2.7, rad * 0.6, 5.4, K.metal1);
-  rect(ctx, rad * 1.3 + recoil, -1.6, rad * 0.95, 3.2, K.metal2);
-  rect(ctx, rad * 1.55 + recoil, -2.3, 2, 4.6, K.trim);
-  rect(ctx, rad * 1.9 + recoil, -2.3, 2, 4.6, K.trim);
-  rect(ctx, rad * 0.9 + recoil, -5.6, rad * 0.55, 2.8, K.metal3, 1);
-  ctx.fillStyle = K.glow;
+  // Oyeku Long-Rifle: extended dark-steel sniper barrel + glowing emerald range optic
+  rect(ctx, rad * 0.05 + recoil, -3.4, rad * 0.78, 6.8, K.wood, 2);
+  rect(ctx, rad * 0.78 + recoil, -2.7, rad * 0.62, 5.4, K.metal1);
+  rect(ctx, rad * 1.32 + recoil, -1.6, rad * 1.05, 3.2, K.metal2);
+  rect(ctx, rad * 1.62 + recoil, -2.2, 2, 4.4, '#10b981');
+  rect(ctx, rad * 2.02 + recoil, -2.2, 2, 4.4, '#10b981');
+  rect(ctx, rad * 0.88 + recoil, -5.6, rad * 0.58, 2.8, K.metal3, 1);
+  ctx.fillStyle = '#34d399';
   ctx.beginPath();
-  ctx.arc(rad * 1.45 + recoil, -4.2, 1.6, 0, TAU);
+  ctx.arc(rad * 1.48 + recoil, -4.2, 1.7, 0, TAU);
   ctx.fill();
 
   head(ctx, 7.6, skin, shade);
-  // abeti aja cap: dog-ear flaps and brass embroidery
-  rect(ctx, -3.5, -9.4, 7, 4.6, K.head2, 2);
-  rect(ctx, -3.5, 4.8, 7, 4.6, K.head2, 2);
-  ctx.fillStyle = K.head1;
+  // Silent-step dark hood with subtle red hound-eye emblem
+  ctx.fillStyle = '#0f2419';
   ctx.beginPath();
-  ctx.arc(0.6, 0, 7.4, 0, TAU);
+  ctx.ellipse(-1.4, 0, 8.6, 9.2, 0, 0, TAU);
   ctx.fill();
-  ctx.strokeStyle = K.trim;
+  ctx.strokeStyle = '#10b981';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
-  ctx.arc(0.6, 0, 5, 0, TAU);
+  ctx.arc(-0.4, 0, 6.4, -1.2, 1.2);
   ctx.stroke();
-  ctx.fillStyle = K.trim;
+  // Red twin-hound eye pips on hood brow
+  ctx.fillStyle = '#ef4444';
   ctx.beginPath();
-  ctx.arc(0.6, 0, 1.5, 0, TAU);
+  ctx.arc(4.2, -2.2, 1.1, 0, TAU);
+  ctx.arc(4.2, 2.2, 1.1, 0, TAU);
   ctx.fill();
 
-  return rad * 2.25 + recoil;
+  return rad * 2.38 + recoil;
 }
 
-// ---- Alagbede: the blacksmith (shotgun) ----------------------------------
+// ---- Jakiti Jagun: Obatala White <-> Bluish-Black Demonic Armor ------------
 
 function drawAlagbede(ctx: CanvasRenderingContext2D, o: OperativeOpts, K: SkinPalette): number {
-  const { rad, recoil } = o;
+  const { rad, recoil, now, isDemonic } = o;
   const skin = K.skin;
   const shade = K.skinShade;
-  legs(ctx, rad, o.stride, K.legs, K.boots);
-  torso(ctx, rad * 0.72, rad * 1.08, K.cloth1, K.cloth2);
 
-  // leather apron straps
-  ctx.strokeStyle = K.leather2;
-  ctx.lineWidth = 3.4;
-  for (const s of [-1, 1]) {
+  if (isDemonic) {
+    // Bluish-black demonic spirit aura under sprite
+    const pulse = 0.72 + Math.sin(now * 0.01) * 0.28;
+    const aura = ctx.createRadialGradient(0, 0, rad * 0.3, 0, 0, rad * 1.85);
+    aura.addColorStop(0, 'rgba(30, 58, 138, 0.55)');
+    aura.addColorStop(0.65, 'rgba(15, 23, 42, 0.45)');
+    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.save();
+    ctx.globalAlpha = pulse;
+    ctx.fillStyle = aura;
     ctx.beginPath();
-    ctx.moveTo(-rad * 0.5, s * rad * 0.35);
-    ctx.lineTo(rad * 0.35, s * rad * 0.7);
-    ctx.stroke();
-  }
-
-  arm(ctx, 2, -rad * 0.95, rad * 1.0, -rad * 0.22, K.skin, skin, 8.5);
-  arm(ctx, 2, rad * 0.95, rad * 0.45, rad * 0.2, K.skin, skin, 8.5);
-  // iron wrist guards
-  for (const [wx, wy] of [[rad * 0.82, -rad * 0.2], [rad * 0.38, rad * 0.18]]) {
-    ctx.fillStyle = K.iron3;
-    ctx.beginPath();
-    ctx.arc(wx, wy, 4.6, 0, TAU);
+    ctx.arc(0, 0, rad * 1.85, 0, TAU);
     ctx.fill();
-    ctx.strokeStyle = '#111';
-    ctx.lineWidth = 1;
-    ctx.stroke();
-  }
+    ctx.restore();
 
-  // iron pauldrons with rivets and a rim of forge heat
-  for (const s of [-1, 1]) {
-    const px = 1;
-    const py = s * rad * 0.9;
-    const g = ctx.createRadialGradient(px - 2, py - 2, 1, px, py, 8);
-    g.addColorStop(0, K.iron1);
-    g.addColorStop(1, K.iron2);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(px, py, 7.4, 0, TAU);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(239,68,68,0.8)';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-    ctx.fillStyle = K.bone;
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * TAU + Math.PI / 4;
+    legs(ctx, rad, o.stride, '#0b1020', '#030712');
+    torso(ctx, rad * 0.74, rad * 1.1, '#090d1a', '#172554');
+
+    // Jagged bluish-black horned pauldrons
+    for (const s of [-1, 1]) {
+      const px = 1;
+      const py = s * rad * 0.92;
+      ctx.fillStyle = '#0f172a';
       ctx.beginPath();
-      ctx.arc(px + Math.cos(a) * 4.2, py + Math.sin(a) * 4.2, 0.9, 0, TAU);
+      ctx.arc(px, py, 7.6, 0, TAU);
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      // Demonic shoulder horn
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.moveTo(px + 2, py + s * 4);
+      ctx.lineTo(px + 10, py + s * 9);
+      ctx.lineTo(px - 2, py + s * 6);
+      ctx.closePath();
       ctx.fill();
     }
+
+    arm(ctx, 2, -rad * 0.95, rad * 1.0, -rad * 0.22, '#0f172a', '#1e293b', 8.5);
+    arm(ctx, 2, rad * 0.95, rad * 0.45, rad * 0.2, '#0f172a', '#1e293b', 8.5);
+
+    // Scatter 12G fused with dark spirit energy
+    rect(ctx, rad * 0.0 + recoil, -4.2, rad * 0.6, 8.4, '#090d1a', 2);
+    rect(ctx, rad * 0.55 + recoil, -3.6, rad * 0.45, 7.2, '#1e293b');
+    rect(ctx, rad * 0.95 + recoil, -3.4, rad * 0.85, 2.8, '#0f172a');
+    rect(ctx, rad * 0.95 + recoil, 0.6, rad * 0.85, 2.8, '#0f172a');
+    rect(ctx, rad * 1.3 + recoil, -4.6, 2, 9.2, '#38bdf8');
+
+    // Bluish-black demonic skull mask + curved white fangs
+    ctx.fillStyle = '#070b14';
+    ctx.beginPath();
+    ctx.ellipse(1, 0, 8.8, 8.2, 0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#1e3a8a';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Glowing icy-crimson eye slits
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.ellipse(4.4, -3.1, 2.1, 1.1, 0.3, 0, TAU);
+    ctx.ellipse(4.4, 3.1, 2.1, 1.1, -0.3, 0, TAU);
+    ctx.fill();
+
+    // Twin protruding bone fangs
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.moveTo(6.8, -4.6);
+    ctx.lineTo(11.6, -2.8);
+    ctx.lineTo(7.4, -1.8);
+    ctx.moveTo(6.8, 4.6);
+    ctx.lineTo(11.6, 2.8);
+    ctx.lineTo(7.4, 1.8);
+    ctx.fill();
+
+    return rad * 1.98 + recoil;
   }
 
-  // Ibọn Ògún: heavy pump gun with a flared muzzle
-  rect(ctx, rad * 0.0 + recoil, -4.2, rad * 0.6, 8.4, K.leather, 2);
-  rect(ctx, rad * 0.55 + recoil, -3.6, rad * 0.45, 7.2, K.metal1);
-  rect(ctx, rad * 0.95 + recoil, -5, rad * 0.45, 3.6, K.wood, 1.5);
-  rect(ctx, rad * 0.95 + recoil, 1.4, rad * 0.45, 3.6, K.wood, 1.5);
-  rect(ctx, rad * 0.95 + recoil, -3.4, rad * 0.8, 2.8, K.metal2);
-  rect(ctx, rad * 0.95 + recoil, 0.6, rad * 0.8, 2.8, K.metal2);
-  rect(ctx, rad * 1.3 + recoil, -4.6, 2, 9.2, K.trim);
-  ctx.fillStyle = K.metal3;
+  // Calm / Obatala White Robes + Sacred White Staff
+  legs(ctx, rad, o.stride, '#e2e8f0', '#cbd5e1');
+  torso(ctx, rad * 0.72, rad * 1.08, '#ffffff', '#cbd5e1');
+
+  // Sacred Obatala white sash across robes
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 3.2;
   ctx.beginPath();
-  ctx.moveTo(rad * 1.7 + recoil, -2.6);
-  ctx.lineTo(rad * 1.95 + recoil, -6);
-  ctx.lineTo(rad * 1.95 + recoil, 6);
-  ctx.lineTo(rad * 1.7 + recoil, 2.6);
-  ctx.closePath();
+  ctx.moveTo(-rad * 0.52, -rad * 0.45);
+  ctx.lineTo(rad * 0.38, rad * 0.72);
+  ctx.stroke();
+
+  // White cowrie shoulder mantle
+  for (const s of [-1, 1]) {
+    ctx.fillStyle = '#f1f5f9';
+    ctx.beginPath();
+    ctx.arc(1, s * rad * 0.88, 7.0, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+  }
+
+  arm(ctx, 2, -rad * 0.94, rad * 1.0, -rad * 0.22, '#f8fafc', skin, 8.2);
+  arm(ctx, 2, rad * 0.94, rad * 0.45, rad * 0.22, '#f8fafc', skin, 8.2);
+
+  // Obatala White Staff carried at side + Scatter 12G
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(-rad * 0.8, rad * 0.9);
+  ctx.lineTo(rad * 1.45, rad * 0.55);
+  ctx.stroke();
+  ctx.fillStyle = '#fde68a';
+  ctx.beginPath();
+  ctx.arc(rad * 1.5, rad * 0.55, 3.2, 0, TAU);
   ctx.fill();
 
+  // Ivory & Silver Scatter 12G
+  rect(ctx, rad * 0.0 + recoil, -4.0, rad * 0.6, 8.0, '#e2e8f0', 2);
+  rect(ctx, rad * 0.55 + recoil, -3.4, rad * 0.45, 6.8, '#94a3b8');
+  rect(ctx, rad * 0.95 + recoil, -3.2, rad * 0.8, 2.6, '#475569');
+  rect(ctx, rad * 0.95 + recoil, 0.6, rad * 0.8, 2.6, '#475569');
+  rect(ctx, rad * 1.3 + recoil, -4.4, 2, 8.8, '#f8fafc');
+
   head(ctx, 8, skin, shade);
-  // shaved head, red-and-black headband tied at the back
-  ctx.strokeStyle = K.accent;
-  ctx.lineWidth = 2.6;
+  // Crisp white Obatala headwrap / fila
+  ctx.fillStyle = '#f8fafc';
   ctx.beginPath();
-  ctx.arc(0.8, 0, 6.2, 0, TAU);
-  ctx.stroke();
-  ctx.strokeStyle = K.accent2;
-  ctx.lineWidth = 1.2;
-  ctx.beginPath();
-  ctx.arc(0.8, 0, 6.2, 0, TAU);
-  ctx.stroke();
-  ctx.strokeStyle = K.accent;
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(-5.5, 0.8);
-  ctx.lineTo(-10, 3);
-  ctx.moveTo(-5.5, -0.8);
-  ctx.lineTo(-10.5, -2.4);
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.12)';
-  ctx.beginPath();
-  ctx.ellipse(-0.5, -2.5, 3, 1.8, 0.4, 0, TAU);
+  ctx.arc(0.4, 0, 7.6, 0, TAU);
   ctx.fill();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.3;
+  ctx.stroke();
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(0.4, 0, 4.8, 0, TAU);
+  ctx.stroke();
 
   return rad * 1.95 + recoil;
 }
 
-// ---- Eso: imperial cavalry (assault) -------------------------------------
+// ---- Sunday Dagboru: Coral Beads & AK-47 Rifle -----------------------------
 
 function drawEso(ctx: CanvasRenderingContext2D, o: OperativeOpts, K: SkinPalette): number {
   const { rad, recoil } = o;
@@ -1290,55 +1338,50 @@ function drawEso(ctx: CanvasRenderingContext2D, o: OperativeOpts, K: SkinPalette
   legs(ctx, rad, o.stride, K.legs, K.boots);
   torso(ctx, rad * 0.64, rad * 1.0, K.cloth1, K.cloth2);
 
-  // aso-oke strips running with the body, clipped to the torso
-  ctx.save();
-  torsoPath(ctx, rad * 0.64, rad * 1.0);
-  ctx.clip();
-  const bands = [K.accent, K.bone, K.accent, K.accent2, K.accent, K.bone, K.accent];
-  bands.forEach((c, i) => {
-    ctx.fillStyle = c;
-    ctx.globalAlpha = c === K.accent ? 0.5 : 0.7;
-    ctx.fillRect(-rad, -rad * 0.84 + i * rad * 0.28, rad * 2, 1.8);
-  });
-  ctx.restore();
+  // Royal coral red bead necklace & shoulder strand (Iyun / Ileke)
+  for (let i = -4; i <= 4; i++) {
+    const t = i / 4;
+    const bx = rad * 0.28 - Math.abs(t) * rad * 0.38;
+    const by = t * rad * 0.86;
+    ctx.fillStyle = i % 2 === 0 ? '#dc2626' : '#fb7185';
+    ctx.beginPath();
+    ctx.arc(bx, by, 2.3, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#7f1d1d';
+    ctx.lineWidth = 0.6;
+    ctx.stroke();
+  }
 
-  // chest harness
-  ctx.strokeStyle = K.bone;
-  ctx.lineWidth = 2;
+  // Sheathed twin throwing swords across back
+  ctx.strokeStyle = '#cbd5e1';
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.moveTo(-rad * 0.4, -rad * 0.7);
-  ctx.lineTo(rad * 0.35, rad * 0.5);
-  ctx.moveTo(-rad * 0.4, rad * 0.7);
-  ctx.lineTo(rad * 0.35, -rad * 0.5);
+  ctx.moveTo(-rad * 0.72, -rad * 0.65);
+  ctx.lineTo(-rad * 0.25, rad * 0.65);
   ctx.stroke();
-  rect(ctx, rad * 0.1, -rad * 0.2, 6, 8, K.metal3, 1.5);
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.arc(-rad * 0.72, -rad * 0.65, 2.1, 0, TAU);
+  ctx.fill();
 
   arm(ctx, 2, -rad * 0.86, rad * 1.1, -rad * 0.14, K.cloth1, skin);
   arm(ctx, 2, rad * 0.86, rad * 0.5, rad * 0.14, K.cloth1, skin);
 
-  // Àrá Ṣàngó: carbine with red-and-white thunder tape on the handguard
-  rect(ctx, rad * 0.05 + recoil, -3.4, rad * 0.6, 6.8, K.metal1, 1.5);
-  rect(ctx, rad * 0.6 + recoil, -3, rad * 0.7, 6, K.metal2);
-  rect(ctx, rad * 1.1 + recoil, -2.2, rad * 0.55, 4.4, K.metal1);
-  for (let i = 0; i < 4; i++) {
-    rect(ctx, rad * 1.1 + recoil + i * 5, -2.2, 2.5, 4.4, i % 2 ? K.bone : K.accent2);
-  }
-  rect(ctx, rad * 1.6 + recoil, -1.6, rad * 0.3, 3.2, K.metal2);
-  rect(ctx, rad * 0.75 + recoil, -5.2, rad * 0.5, 2.4, K.metal3, 1);
-  ctx.fillStyle = K.accent;
+  // Dagboru AK-47 Rifle: warm wooden stock + handguard + curved steel magazine
+  rect(ctx, rad * 0.02 + recoil, -3.3, rad * 0.58, 6.6, '#7c3f1d', 1.5);
+  rect(ctx, rad * 0.56 + recoil, -3.1, rad * 0.64, 6.2, '#1f2937');
+  // Curved AK banana magazine peeking slightly out
+  ctx.fillStyle = '#374151';
   ctx.beginPath();
-  ctx.arc(rad * 1.2 + recoil, -4, 1.4, 0, TAU);
+  ctx.arc(rad * 0.92 + recoil, 3.8, 3.6, 0.2, 1.8);
+  ctx.lineTo(rad * 0.82 + recoil, 2.5);
+  ctx.closePath();
   ctx.fill();
-  // beaded sling
-  ctx.fillStyle = K.trim;
-  for (let i = 0; i < 4; i++) {
-    ctx.beginPath();
-    ctx.arc(rad * 0.15 + i * 4, -rad * 0.95 + i * 1.2, 1.4, 0, TAU);
-    ctx.fill();
-  }
+  rect(ctx, rad * 1.14 + recoil, -2.5, rad * 0.45, 5.0, '#9a4f25', 1);
+  rect(ctx, rad * 1.56 + recoil, -1.5, rad * 0.42, 3.0, '#111827');
 
   head(ctx, 7.4, skin, shade);
-  // fila cap folded to one side
+  // Royal fila cap folded cleanly
   ctx.fillStyle = K.head1;
   ctx.beginPath();
   ctx.ellipse(-0.4, 1.4, 7.4, 8.4, 0.25, 0, TAU);
@@ -1347,111 +1390,376 @@ function drawEso(ctx: CanvasRenderingContext2D, o: OperativeOpts, K: SkinPalette
   ctx.beginPath();
   ctx.ellipse(-1.2, 4.6, 5.4, 4.2, 0.4, 0, TAU);
   ctx.fill();
-  ctx.strokeStyle = K.accent;
-  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = '#dc2626';
+  ctx.lineWidth = 1.4;
   ctx.beginPath();
   ctx.ellipse(-0.4, 1.4, 5, 5.9, 0.25, 0, TAU);
   ctx.stroke();
-  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.ellipse(-0.4, 1.4, 7.4, 8.4, 0.25, 0, TAU);
-  ctx.stroke();
 
-  return rad * 1.9 + recoil;
+  return rad * 1.98 + recoil;
 }
 
-// ---- Omo Oya: child of the storm (marksman) ------------------------------
+// ---- Akanji Ekun: Leopard Pelt Cloak Marksman -----------------------------
 
 function drawOmoOya(ctx: CanvasRenderingContext2D, o: OperativeOpts, K: SkinPalette): number {
   const { rad, recoil, now } = o;
   const skin = K.skin;
   const shade = K.skinShade;
-  legs(ctx, rad, o.stride, K.legs, K.boots);
-  torso(ctx, rad * 0.62, rad * 0.98, K.cloth1, K.cloth2);
+  legs(ctx, rad, o.stride, '#3b2410', '#1a1008');
+  torso(ctx, rad * 0.64, rad * 1.0, '#b45309', '#78350f');
 
-  // shoulder wrap and amber plates
-  ctx.fillStyle = 'rgba(159,18,57,0.55)';
+  // Flowing spotted leopard pelt cloak over shoulders & trailing behind
+  const sway = Math.sin(now * 0.008) * 1.8;
+  ctx.fillStyle = '#f59e0b';
   ctx.beginPath();
-  ctx.ellipse(-2, 0, rad * 0.5, rad * 1.02, 0, 0, TAU);
+  ctx.ellipse(-4, sway * 0.3, rad * 0.68, rad * 1.12, 0, 0, TAU);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-  ctx.lineWidth = 1;
-  for (let i = -2; i <= 2; i++) {
+  ctx.strokeStyle = '#451a03';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Leopard rosette spots across cloak
+  const spots: [number, number, number][] = [
+    [-8, -11, 2.3],
+    [-11, -3, 2.6],
+    [-9, 6, 2.2],
+    [-4, -14, 2.0],
+    [-4, 13, 2.1],
+    [-2, -6, 1.9],
+    [-2, 5, 2.0],
+    [-12, 11, 1.8],
+  ];
+  for (const [sx, sy, sr] of spots) {
+    ctx.fillStyle = '#291509';
     ctx.beginPath();
-    ctx.moveTo(-rad * 0.4, i * rad * 0.3);
-    ctx.quadraticCurveTo(0, i * rad * 0.3 + 3, rad * 0.35, i * rad * 0.26);
-    ctx.stroke();
-  }
-  for (const s of [-1, 1]) {
-    const py = s * rad * 0.9;
-    const g = ctx.createRadialGradient(0, py - 2, 1, 1, py, 9);
-    g.addColorStop(0, K.trim);
-    g.addColorStop(1, K.trim2);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(1, py, 7.8, 0, TAU);
+    ctx.arc(sx, sy + sway * 0.2, sr, 0, TAU);
     ctx.fill();
-    ctx.strokeStyle = K.leather2;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    // buffalo-horn crescents
-    ctx.strokeStyle = K.bone;
-    ctx.lineWidth = 2.4;
+    ctx.fillStyle = '#92400e';
     ctx.beginPath();
-    ctx.arc(-1, py + s * 4, 6, s > 0 ? -0.3 : Math.PI - 1.2, s > 0 ? 1.2 : Math.PI + 0.3);
-    ctx.stroke();
+    ctx.arc(sx, sy + sway * 0.2, sr * 0.45, 0, TAU);
+    ctx.fill();
   }
 
-  arm(ctx, 2, -rad * 0.86, rad * 1.4, -rad * 0.08, K.cloth1, skin);
-  arm(ctx, 2, rad * 0.86, rad * 0.55, rad * 0.12, K.cloth1, skin);
+  arm(ctx, 2, -rad * 0.86, rad * 1.4, -rad * 0.08, '#d97706', skin);
+  arm(ctx, 2, rad * 0.86, rad * 0.55, rad * 0.12, '#d97706', skin);
 
-  // Ìjì Ọya: slim marksman rifle with storm-coloured cloth ties streaming from the muzzle
-  rect(ctx, rad * 0.05 + recoil, -3.2, rad * 0.7, 6.4, K.wood, 2);
-  rect(ctx, rad * 0.7 + recoil, -2.6, rad * 0.6, 5.2, K.metal1);
-  rect(ctx, rad * 1.25 + recoil, -1.5, rad * 0.8, 3, K.metal2);
+  // Ekun Precision MK-14 rifle
+  rect(ctx, rad * 0.05 + recoil, -3.2, rad * 0.72, 6.4, '#78350f', 2);
+  rect(ctx, rad * 0.72 + recoil, -2.5, rad * 0.64, 5.0, K.metal1);
+  rect(ctx, rad * 1.3 + recoil, -1.5, rad * 0.84, 3.0, K.metal2);
   rect(ctx, rad * 1.0 + recoil, -5.2, rad * 0.6, 2.6, K.metal2, 1);
-  ctx.fillStyle = K.glow;
+  ctx.fillStyle = '#fbbf24';
   ctx.beginPath();
-  ctx.arc(rad * 1.55 + recoil, -3.9, 1.5, 0, TAU);
+  ctx.arc(rad * 1.56 + recoil, -3.9, 1.6, 0, TAU);
   ctx.fill();
-  const flutter = Math.sin(now * 0.012) * 2.6;
-  ctx.lineCap = 'round';
-  ctx.lineWidth = 2.4;
-  ctx.strokeStyle = K.accent;
-  ctx.beginPath();
-  ctx.moveTo(rad * 1.85 + recoil, -1);
-  ctx.quadraticCurveTo(rad * 1.5 + recoil, -6 + flutter, rad * 1.15 + recoil, -7 + flutter * 1.4);
-  ctx.stroke();
-  ctx.strokeStyle = K.accent2;
-  ctx.beginPath();
-  ctx.moveTo(rad * 1.85 + recoil, 1);
-  ctx.quadraticCurveTo(rad * 1.5 + recoil, 6 - flutter, rad * 1.15 + recoil, 7 - flutter * 1.4);
-  ctx.stroke();
-  ctx.lineCap = 'butt';
 
-  head(ctx, 7.4, skin, shade);
-  // gele: a wide folded headwrap that leaves the face edge showing
-  const g = ctx.createRadialGradient(-5, -4, 1, -3, 0, 13);
-  g.addColorStop(0, K.head1);
-  g.addColorStop(1, K.head2);
-  ctx.fillStyle = g;
+  head(ctx, 7.5, skin, shade);
+  // Leopard-trim headband with golden crest
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2.6;
   ctx.beginPath();
-  ctx.ellipse(-3.2, 0, 9.6, 11.2, 0, 0, TAU);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.4)';
-  ctx.lineWidth = 1;
-  for (let i = -2; i <= 2; i++) {
+  ctx.arc(0.8, 0, 6.4, 0, TAU);
+  ctx.stroke();
+  ctx.fillStyle = '#291509';
+  for (const a of [-1.4, -0.6, 0.6, 1.4]) {
     ctx.beginPath();
-    ctx.moveTo(-12, i * 4.4);
-    ctx.quadraticCurveTo(-3, i * 4.4 + 3, 6, i * 3.8);
+    ctx.arc(0.8 + Math.cos(a) * 6.4, Math.sin(a) * 6.4, 1.1, 0, TAU);
+    ctx.fill();
+  }
+
+  return rad * 2.1 + recoil;
+}
+
+// ---------------------------------------------------------------------------
+// Zones, Objectives & Character Companions (Swords, Dark Spirits, Hounds)
+// ---------------------------------------------------------------------------
+
+export function getTeamColorHex(team?: TeamId): string {
+  switch (team) {
+    case 'alpha':
+      return '#38bdf8'; // Sky Blue
+    case 'bravo':
+      return '#f43f5e'; // Crimson Rose
+    case 'charlie':
+      return '#f59e0b'; // Amber Gold
+    case 'delta':
+      return '#10b981'; // Emerald
+    default:
+      return '#94a3b8';
+  }
+}
+
+export function drawCaptureZone(
+  ctx: CanvasRenderingContext2D,
+  z: CaptureZone,
+  now: number,
+  worldClockNow: number
+) {
+  const ownerColor = getTeamColorHex(z.ownerTeam);
+  const captureColor = z.capturingTeam ? getTeamColorHex(z.capturingTeam) : ownerColor;
+  const lockEndsAt = z.neutralLockEndsAt || 0;
+  const isNeutralLocked = lockEndsAt > worldClockNow;
+
+  ctx.save();
+  ctx.translate(z.x, z.y);
+
+  // Outer territory glow
+  ctx.fillStyle = z.ownerTeam ? `${ownerColor}1e` : 'rgba(148, 163, 184, 0.08)';
+  ctx.beginPath();
+  ctx.arc(0, 0, z.radius, 0, TAU);
+  ctx.fill();
+
+  // Base zone ring
+  ctx.strokeStyle = isNeutralLocked ? '#fbbf24' : ownerColor;
+  ctx.lineWidth = isNeutralLocked ? 3.5 : 2.5;
+  ctx.setLineDash(isNeutralLocked ? [8, 6] : []);
+  ctx.beginPath();
+  ctx.arc(0, 0, z.radius, 0, TAU);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Progress arc when neutralizing or capturing
+  if (z.progress > 0 && z.progress < 1) {
+    ctx.strokeStyle = captureColor;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.arc(0, 0, z.radius - 8, -Math.PI / 2, -Math.PI / 2 + z.progress * TAU);
     ctx.stroke();
   }
-  ctx.strokeStyle = K.glow;
-  ctx.lineWidth = 1.2;
+
+  // Center beacon badge
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
+  ctx.strokeStyle = ownerColor;
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.ellipse(-3.2, 0, 9.6, 11.2, 0, 0, TAU);
+  ctx.arc(0, 0, 22, 0, TAU);
+  ctx.fill();
   ctx.stroke();
 
-  return rad * 2.05 + recoil;
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 16px ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(z.label, 0, 0);
+
+  if (isNeutralLocked) {
+    const rem = Math.max(1, Math.ceil((lockEndsAt - worldClockNow) / 1000));
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = 'bold 10px ui-monospace, monospace';
+    ctx.fillText(`LOCKED ${rem}s`, 0, 32);
+  } else if (z.ownerTeam) {
+    ctx.fillStyle = ownerColor;
+    ctx.font = 'bold 9px ui-monospace, monospace';
+    ctx.fillText(z.ownerTeam.toUpperCase(), 0, 32);
+  } else {
+    const pulse = 0.6 + Math.sin(now * 0.005) * 0.35;
+    ctx.fillStyle = `rgba(226, 232, 240, ${pulse})`;
+    ctx.font = 'bold 9px ui-monospace, monospace';
+    ctx.fillText('NEUTRAL', 0, 32);
+  }
+
+  ctx.restore();
 }
+
+export function drawSearchDestroyObjectives(
+  ctx: CanvasRenderingContext2D,
+  snd: SearchDestroyState,
+  now: number,
+  worldClockNow: number
+) {
+  const isPlantedHere = snd.roundPhase === 'planted';
+  const pulse = 0.55 + Math.sin(now * 0.008) * 0.35;
+
+  ctx.save();
+  ctx.translate(snd.siteX, snd.siteY);
+
+  ctx.fillStyle = isPlantedHere ? `rgba(239, 68, 68, ${pulse * 0.25})` : 'rgba(245, 158, 11, 0.1)';
+  ctx.strokeStyle = isPlantedHere ? '#ef4444' : '#f59e0b';
+  ctx.lineWidth = isPlantedHere ? 3.5 : 2;
+  ctx.setLineDash([10, 6]);
+  ctx.beginPath();
+  ctx.arc(0, 0, snd.siteRadius, 0, TAU);
+  ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = 'rgba(2, 6, 23, 0.88)';
+  ctx.beginPath();
+  ctx.roundRect(-28, -14, 56, 28, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = isPlantedHere ? '#fca5a5' : '#fde68a';
+  ctx.font = 'bold 11px ui-monospace, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  if (isPlantedHere && snd.plantEndsAt) {
+    const sec = Math.max(0, Math.ceil((snd.plantEndsAt - worldClockNow) / 1000));
+    ctx.fillText(`SITE A • ${sec}s`, 0, 0);
+  } else {
+    ctx.fillText('SITE A', 0, 0);
+  }
+
+  ctx.restore();
+
+  if (typeof snd.tokenX === 'number' && typeof snd.tokenY === 'number' && !snd.tokenCarrierId) {
+    ctx.save();
+    ctx.translate(snd.tokenX, snd.tokenY);
+    ctx.fillStyle = '#fbbf24';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 10 + Math.sin(now * 0.008) * 2, 0, TAU);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+}
+
+export function drawCompanionUnit(
+  ctx: CanvasRenderingContext2D,
+  c: CompanionUnit,
+  now: number
+) {
+  ctx.save();
+  ctx.translate(c.x, c.y);
+
+  if (c.kind === 'sword') {
+    // Spinning throwing blade from Sunday Dagboru
+    const spin = now * 0.025;
+    ctx.rotate(spin);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(14, 0);
+    ctx.lineTo(-8, -3.5);
+    ctx.lineTo(-12, 0);
+    ctx.lineTo(-8, 3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Royal coral hilt
+    ctx.fillStyle = '#fbbf24';
+    ctx.fillRect(-10, -5, 3, 10);
+  } else if (c.kind === 'dark_spirit') {
+    // Cloaked bluish-black Dark Spirit Ghost from Jakiti Jagun
+    const floatY = Math.sin(now * 0.01 + c.x * 0.05) * 3;
+    ctx.translate(0, floatY);
+    ctx.rotate(c.angle);
+
+    const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
+    aura.addColorStop(0, 'rgba(56, 189, 248, 0.55)');
+    aura.addColorStop(0.55, 'rgba(15, 23, 42, 0.75)');
+    aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = aura;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, TAU);
+    ctx.fill();
+
+    // Flowing dark cloak silhouette
+    ctx.fillStyle = '#090d1a';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(12, 0);
+    ctx.quadraticCurveTo(0, -11, -14, -6);
+    ctx.lineTo(-10, 0);
+    ctx.lineTo(-14, 6);
+    ctx.quadraticCurveTo(0, 11, 12, 0);
+    ctx.fill();
+    ctx.stroke();
+
+    // Ghostly cyan-white eyes
+    ctx.fillStyle = '#7dd3fc';
+    ctx.beginPath();
+    ctx.arc(5, -2.5, 1.5, 0, TAU);
+    ctx.arc(5, 2.5, 1.5, 0, TAU);
+    ctx.fill();
+  } else if (c.kind === 'hound') {
+    // Robotic metallic red-eyed Hunter Hound (Oyeku Okanran)
+    ctx.rotate(c.angle);
+
+    // Metallic grey shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 13, 8, 0, 0, TAU);
+    ctx.fill();
+
+    // Articulated paws
+    const step = Math.sin(now * 0.025 + c.x * 0.1) * 3;
+    ctx.fillStyle = '#475569';
+    ctx.beginPath();
+    ctx.arc(6 + step, -7, 2.2, 0, TAU);
+    ctx.arc(6 - step, 7, 2.2, 0, TAU);
+    ctx.arc(-7 - step, -6.5, 2.2, 0, TAU);
+    ctx.arc(-7 + step, 6.5, 2.2, 0, TAU);
+    ctx.fill();
+
+    // Metallic armored torso
+    const bodyGrad = ctx.createLinearGradient(-11, -6, 11, 6);
+    bodyGrad.addColorStop(0, '#94a3b8');
+    bodyGrad.addColorStop(1, '#334155');
+    ctx.fillStyle = bodyGrad;
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(-10, -5.5, 19, 11, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Angular robotic hound head + pointed metallic ears
+    ctx.fillStyle = '#64748b';
+    ctx.beginPath();
+    ctx.moveTo(15, 0);
+    ctx.lineTo(7, -5.2);
+    ctx.lineTo(4, 0);
+    ctx.lineTo(7, 5.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Pointed metal ears
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.moveTo(6, -4);
+    ctx.lineTo(2, -8.5);
+    ctx.lineTo(8, -5.5);
+    ctx.moveTo(6, 4);
+    ctx.lineTo(2, 8.5);
+    ctx.lineTo(8, 5.5);
+    ctx.fill();
+
+    // Twin glowing RED eyes
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(10.5, -2.1, 1.5, 0, TAU);
+    ctx.arc(10.5, 2.1, 1.5, 0, TAU);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  if ((c.kind === 'hound' || c.kind === 'dark_spirit') && c.maxHp > 0 && (c.kind === 'hound' || c.hp < c.maxHp)) {
+    const pct = Math.max(0, Math.min(1, c.hp / c.maxHp));
+    const barW = 24;
+    const barH = 3.5;
+    const bx = c.x - barW / 2;
+    const by = c.y - 21;
+
+    ctx.save();
+    if (c.kind === 'hound') {
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 16, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.85)';
+    ctx.fillRect(bx - 1, by - 1, barW + 2, barH + 2);
+    ctx.fillStyle = c.kind === 'hound' ? '#ef4444' : '#38bdf8';
+    ctx.fillRect(bx, by, barW * pct, barH);
+    ctx.restore();
+  }
+}
+

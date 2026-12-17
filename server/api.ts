@@ -1,5 +1,5 @@
 import express from 'express';
-import { GameMode, HeroId, QuestKind } from '../src/types/game';
+import { GameMode, HeroId, MapId, QuestKind, CombatSkillId } from '../src/types/game';
 import { INITIAL_LEADERBOARD_DATA } from '../src/game/leaderboardData';
 import {
   getPlayerProfile,
@@ -28,10 +28,12 @@ import {
   recordMatchProgressionForProfile,
   claimProgressionRewardForProfile,
   updateProfileCosmetics,
+  updateProfileSkills,
 } from './db';
 
 const VALID_HEROES: HeroId[] = ['sniper', 'shotgun', 'assault', 'marksman'];
-const VALID_MODES: GameMode[] = ['ffa', 'tdm', 'br', 'training'];
+const VALID_MODES: GameMode[] = ['ffa', 'tdm', 'tdm_warzone', 'br', 'search_and_destroy', 'training'];
+const VALID_MAPS: MapId[] = ['cyber-complex', 'bunker-9', 'neon-slums', 'desert-outpost'];
 const VALID_QUEST_KINDS: QuestKind[] = ['daily', 'career', 'pass'];
 
 function sanitizeCallsign(raw: unknown): string {
@@ -78,7 +80,7 @@ function checkRegistrationLimit(ip: string): { allowed: boolean; waitSeconds?: n
     return {
       allowed: false,
       waitSeconds,
-      error: `Callsign creation limit reached (${REG_MAX_PER_WINDOW} per hour). Please wait or sign in to an existing callsign.`,
+      error: `Warrior creation limit reached (${REG_MAX_PER_WINDOW} per hour). Please wait or sign in to an existing Obara account.`,
     };
   }
 
@@ -88,7 +90,7 @@ function checkRegistrationLimit(ip: string): { allowed: boolean; waitSeconds?: n
     return {
       allowed: false,
       waitSeconds,
-      error: `Please wait ${waitSeconds}s before registering another operative callsign.`,
+      error: `Please wait ${waitSeconds}s before registering another Warrior Name.`,
     };
   }
 
@@ -133,19 +135,86 @@ function clearAuthFailures(ip: string, callsign: string) {
 }
 
 export interface CreateApiOptions {
-  listRooms?: () => any[];
+  listRooms?: (filters?: { mode?: string; openOnly?: boolean; phase?: string }) => any[];
+  createRoom?: (params: {
+    roomName?: string;
+    gameMode?: GameMode;
+    mapId?: MapId;
+    maxPlayers?: number;
+    botCount?: number;
+    isPrivate?: boolean;
+  }) => {
+    id: string;
+    roomName: string;
+    gameMode: GameMode;
+    mapId: MapId;
+    customConfig: {
+      maxPlayers: number;
+      botCount: number;
+      isPrivate: boolean;
+      inviteCode?: string;
+    };
+  };
 }
 
 export function createApiApp(options?: CreateApiOptions): express.Express {
   const app = express();
   app.use(express.json({ limit: '64kb' }));
 
-  app.get('/api/rooms', (_req, res) => {
-    const rooms = options?.listRooms ? options.listRooms() : [];
+  app.get('/api/rooms', (req, res) => {
+    const mode = typeof req.query.mode === 'string' ? req.query.mode : undefined;
+    const openOnly = req.query.openOnly === 'true';
+    const phase = typeof req.query.phase === 'string' ? req.query.phase : undefined;
+    const rooms = options?.listRooms ? options.listRooms({ mode, openOnly, phase }) : [];
     res.json({
       success: true,
       websocketSupported: !process.env.VERCEL,
       rooms,
+    });
+  });
+
+  app.post('/api/rooms', (req, res) => {
+    if (!options?.createRoom) {
+      return res.status(503).json({
+        success: false,
+        error: 'Live room creation requires the real-time arena server.',
+      });
+    }
+    const body = req.body || {};
+    const gameMode: GameMode =
+      typeof body.gameMode === 'string' && VALID_MODES.includes(body.gameMode as GameMode)
+        ? (body.gameMode as GameMode)
+        : 'ffa';
+    const mapId: MapId =
+      typeof body.mapId === 'string' && VALID_MAPS.includes(body.mapId as MapId)
+        ? (body.mapId as MapId)
+        : 'cyber-complex';
+    const maxPlayers = clampInt(body.maxPlayers, 2, 18, 8);
+    const botCount = clampInt(body.botCount ?? body.crewCount, 0, maxPlayers - 1, Math.min(7, maxPlayers - 1));
+    const isPrivate = Boolean(body.isPrivate);
+    const roomName = typeof body.roomName === 'string' ? body.roomName.trim().slice(0, 28) : undefined;
+
+    const room = options.createRoom({
+      roomName,
+      gameMode,
+      mapId,
+      maxPlayers,
+      botCount,
+      isPrivate,
+    });
+
+    res.json({
+      success: true,
+      room: {
+        id: room.id,
+        roomName: room.roomName,
+        gameMode: room.gameMode,
+        mapId: room.mapId,
+        maxPlayers: room.customConfig.maxPlayers,
+        botCount: room.customConfig.botCount,
+        isPrivate: room.customConfig.isPrivate,
+        inviteCode: room.customConfig.inviteCode || room.id,
+      },
     });
   });
 
@@ -169,7 +238,7 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
       const profile = await getPlayerProfile(callsign);
       res.json({ success: true, profile: sanitizeProfileForClient(profile) });
     } catch {
-      res.status(500).json({ success: false, error: 'Unable to load operative profile.' });
+      res.status(500).json({ success: false, error: 'Unable to load Warrior profile.' });
     }
   });
 
@@ -179,14 +248,14 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
       if (!session) {
         return res.status(401).json({
           success: false,
-          error: 'Sign in with your Operative Callsign and Access PIN to sync stats.',
+          error: 'Sign in with your Warrior Name and Access PIN to sync stats.',
         });
       }
 
       const body = req.body || {};
       const callsign = sanitizeCallsign(body.callsign);
       if (!callsign || callsign.toUpperCase() !== session.callsign) {
-        return res.status(403).json({ success: false, error: 'Session callsign mismatch.' });
+        return res.status(403).json({ success: false, error: 'Session Warrior Name mismatch.' });
       }
 
       const payload: Parameters<typeof savePlayerProfile>[0] = { callsign };
@@ -203,7 +272,7 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
       const profile = await savePlayerProfile(payload);
       res.json({ success: true, profile: sanitizeProfileForClient(profile) });
     } catch {
-      res.status(500).json({ success: false, error: 'Unable to sync operative profile.' });
+      res.status(500).json({ success: false, error: 'Unable to sync Warrior profile.' });
     }
   });
 
@@ -214,21 +283,27 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
       const rawPasscode = req.body?.passcode ?? req.body?.pin;
       const passcode = typeof rawPasscode === 'string' ? rawPasscode.slice(0, 32) : undefined;
 
-      const limit = checkAuthAttemptAllowed(ip, callsign || 'empty');
-      if (!limit.allowed) {
-        return res.status(429).json({
-          success: false,
-          error: `Too many failed PIN attempts. Try again in ${Math.ceil((limit.waitSeconds || 60) / 60)} minute(s) or reset via Recovery Key.`,
-        });
+      // Secondary IP guard only when callsign is empty; named accounts use persistent 5-fail lock in db.ts
+      if (!callsign) {
+        const limit = checkAuthAttemptAllowed(ip, 'empty');
+        if (!limit.allowed) {
+          return res.status(429).json({
+            success: false,
+            error: `Too many empty login attempts. Try again in ${Math.ceil((limit.waitSeconds || 60) / 60)} minute(s).`,
+          });
+        }
       }
 
       const result = await loginOperative(callsign, passcode);
+      if (result.blocked) {
+        return res.status(423).json(result);
+      }
       if (!result.success) {
-        if (callsign) recordAuthFailure(ip, callsign);
+        if (!callsign) recordAuthFailure(ip, 'empty');
         return res.status(400).json(result);
       }
 
-      clearAuthFailures(ip, callsign);
+      clearAuthFailures(ip, callsign || 'empty');
       res.json(result);
     } catch {
       res.status(500).json({ success: false, error: 'Authentication service unavailable.' });
@@ -278,6 +353,9 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
       }
 
       const result = await resetOperativePin(callsign, recoveryKey, newPasscode);
+      if (result.blocked) {
+        return res.status(423).json(result);
+      }
       if (!result.success) {
         if (callsign) recordAuthFailure(ip, `reset:${callsign}`);
         return res.status(400).json(result);
@@ -295,12 +373,12 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
     try {
       const session = extractBearerSession(req);
       if (!session) {
-        return res.status(401).json({ success: false, error: 'Operative sign-in required.' });
+        return res.status(401).json({ success: false, error: 'Obara sign-in required.' });
       }
 
       const callsign = sanitizeCallsign(req.body?.callsign);
       if (!callsign || callsign.toUpperCase() !== session.callsign) {
-        return res.status(403).json({ success: false, error: 'Session callsign mismatch.' });
+        return res.status(403).json({ success: false, error: 'Session Warrior Name mismatch.' });
       }
       const deltaTokens = clampInt(req.body?.deltaTokens, -100000, 100000, 0);
       const tokens = await updatePlayerTokens(callsign, deltaTokens);
@@ -314,7 +392,7 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
     try {
       const session = extractBearerSession(req);
       if (!session) {
-        return res.status(401).json({ success: false, error: 'Operative sign-in required.' });
+        return res.status(401).json({ success: false, error: 'Obara sign-in required.' });
       }
       const data = await getProfileProgression(session.callsign);
       res.json({ success: true, progression: data.progression, tokens: data.tokens });
@@ -327,7 +405,7 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
     try {
       const session = extractBearerSession(req);
       if (!session) {
-        return res.status(401).json({ success: false, error: 'Operative sign-in required.' });
+        return res.status(401).json({ success: false, error: 'Obara sign-in required.' });
       }
       const kind = req.body?.kind;
       const id = req.body?.id;
@@ -359,7 +437,7 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
     try {
       const session = extractBearerSession(req);
       if (!session) {
-        return res.status(401).json({ success: false, error: 'Operative sign-in required.' });
+        return res.status(401).json({ success: false, error: 'Obara sign-in required.' });
       }
       const unlock = typeof req.body?.unlock === 'string' ? req.body.unlock.slice(0, 64) : undefined;
       const equip = typeof req.body?.equip === 'string' ? req.body.equip.slice(0, 64) : undefined;
@@ -377,6 +455,36 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
       });
     } catch {
       res.status(500).json({ success: false, error: 'Unable to update cosmetics.' });
+    }
+  });
+
+  app.post('/api/progression/skills', async (req, res) => {
+    try {
+      const session = extractBearerSession(req);
+      if (!session) {
+        return res.status(401).json({ success: false, error: 'Obara sign-in required.' });
+      }
+      const unlock =
+        typeof req.body?.unlock === 'string' ? (req.body.unlock.trim().slice(0, 64) as CombatSkillId) : undefined;
+      const equip = Array.isArray(req.body?.equip)
+        ? req.body.equip
+            .filter((s: unknown): s is string => typeof s === 'string')
+            .map((s: string) => s.trim().slice(0, 64) as CombatSkillId)
+        : undefined;
+      const outcome = await updateProfileSkills(session.callsign, { unlock, equip });
+      if (!outcome.ok) {
+        return res.status(400).json({
+          success: false,
+          error: 'error' in outcome ? outcome.error : 'Unable to update combat skills.',
+        });
+      }
+      res.json({
+        success: true,
+        progression: outcome.progression,
+        tokens: outcome.tokens,
+      });
+    } catch {
+      res.status(500).json({ success: false, error: 'Unable to update combat skills.' });
     }
   });
 
@@ -412,7 +520,7 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
         return res.status(401).json({
           success: false,
           requiresAuth: true,
-          error: 'Sign in with a PIN-protected Operative Callsign to enter the leaderboard.',
+          error: 'Sign in with a PIN-protected Obara Warrior Name to enter the leaderboard.',
         });
       }
 
@@ -420,7 +528,7 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
         return res.status(403).json({
           success: false,
           requiresAuth: true,
-          error: 'Authenticated callsign mismatch. Sign in under this callsign to post scores.',
+          error: 'Authenticated Warrior Name mismatch. Sign in under this Warrior Name to post scores.',
         });
       }
 
@@ -429,7 +537,7 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
         return res.status(401).json({
           success: false,
           requiresAuth: true,
-          error: 'A registered Callsign + Access PIN is required to appear on the leaderboard.',
+          error: 'A registered Warrior Name + Access PIN is required to appear on the leaderboard.',
         });
       }
 
@@ -452,7 +560,7 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
         return res.json({
           success: true,
           ignored: true,
-          reason: 'Bots and empty callsigns are excluded from leaderboards.',
+          reason: 'Rival business crews and empty names are excluded from leaderboards.',
         });
       }
 
@@ -567,7 +675,7 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
     try {
       const callsign = sanitizeCallsign(req.body?.callsign);
       if (!callsign) {
-        return res.status(400).json({ success: false, error: 'Callsign required' });
+        return res.status(400).json({ success: false, error: 'Warrior Name required' });
       }
 
       const timeoutStatus = await isPlayerTimedOut(callsign);
@@ -603,11 +711,11 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
     try {
       const session = extractBearerSession(req);
       if (!session) {
-        return res.status(401).json({ success: false, error: 'Operative sign-in required.' });
+        return res.status(401).json({ success: false, error: 'Obara sign-in required.' });
       }
       const callsign = sanitizeCallsign(req.body?.callsign);
       if (!callsign || callsign.toUpperCase() !== session.callsign) {
-        return res.status(403).json({ success: false, error: 'Session callsign mismatch.' });
+        return res.status(403).json({ success: false, error: 'Session Warrior Name mismatch.' });
       }
       const amount = clampInt(req.body?.amount, 1, 10, 5);
       const newCharges = await rechargeTeleportCharges(callsign, amount);
@@ -619,7 +727,7 @@ export function createApiApp(options?: CreateApiOptions): express.Express {
 
   app.get('/api/player/timeout/:callsign', async (req, res) => {
     try {
-      const callsign = sanitizeCallsign(req.params.callsign) || 'Agent';
+      const callsign = sanitizeCallsign(req.params.callsign) || 'Warrior';
       const status = await isPlayerTimedOut(callsign);
       res.json(status);
     } catch {

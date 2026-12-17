@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { HeroId, GameMode, TeamId, WeaponId, EffectId, MapId } from '../types/game';
 import { HERO_DEFINITIONS } from '../game/constants';
-import { CUSTOM_WEAPONS, SPECIAL_EFFECTS, MAP_OPTIONS } from '../game/loadoutData';
+import { CUSTOM_WEAPONS, SPECIAL_EFFECTS, MAP_OPTIONS, COMBAT_SKILL_MAP, getProgression } from '../game/loadoutData';
 import { requestLandscapeMode } from '../utils/orientation';
 import {
   Shield,
@@ -14,7 +14,7 @@ import {
   ArrowRight,
   Swords,
   Users,
-  Bot,
+  Store,
   ShoppingBag,
   Coins,
   Sparkles,
@@ -34,6 +34,7 @@ interface JoinLobbyModalProps {
   playerCoins: number;
   turretCount: number;
   onOpenShop: () => void;
+  onOpenSkills?: () => void;
   onOpenSettings?: () => void;
   onJoin: (
     name: string,
@@ -41,7 +42,8 @@ interface JoinLobbyModalProps {
     heroId: HeroId,
     gameMode: GameMode,
     mapId: MapId,
-    team?: TeamId
+    team?: TeamId,
+    customConfig?: { maxPlayers: number; botCount: number }
   ) => void;
 }
 
@@ -55,17 +57,21 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
   playerCoins,
   turretCount,
   onOpenShop,
+  onOpenSkills,
   onOpenSettings,
   onJoin,
 }) => {
-  const [name] = useState(initialName || `Agent-${Math.floor(Math.random() * 900 + 100)}`);
+  const [name] = useState(initialName || `Warrior-${Math.floor(Math.random() * 900 + 100)}`);
   const [roomId, setRoomId] = useState(initialRoomId || 'solo-arena');
   const [gameMode, setGameMode] = useState<GameMode>('ffa');
   const [mapId, setMapId] = useState<MapId>(initialMapId);
   const [selectedTeam, setSelectedTeam] = useState<TeamId>('alpha');
+  const [maxPlayers, setMaxPlayers] = useState<number>(8);
+  const [rivalCrewCount, setRivalCrewCount] = useState<number>(7);
   const [heroId, setHeroId] = useState<HeroId>(() => {
     if (initialHeroId === 'bastion') return 'marksman';
-    if (initialHeroId === 'mirage' || initialHeroId === 'valkyrie') return 'sniper';
+    if (initialHeroId === 'mirage' || initialHeroId === 'valkyrie' || initialHeroId === 'raven') return 'sniper';
+    if (initialHeroId === 'sparkle') return 'shotgun';
     if (initialHeroId === 'titan' || initialHeroId === 'stalker') return 'assault';
     if (['sniper', 'shotgun', 'assault', 'marksman'].includes(initialHeroId)) return initialHeroId;
     return 'assault';
@@ -73,6 +79,7 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
 
   const equippedWeapon = CUSTOM_WEAPONS[equippedWeaponId] || CUSTOM_WEAPONS.standard;
   const equippedEffect = SPECIAL_EFFECTS[equippedEffectId] || SPECIAL_EFFECTS.neon_cyan;
+  const equippedSkills = (getProgression().equippedSkills || []).slice(0, 2);
 
   const playableHeroes = [
     HERO_DEFINITIONS.sniper,
@@ -82,6 +89,9 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
   ];
 
   const selectedHero = HERO_DEFINITIONS[heroId] || HERO_DEFINITIONS.assault;
+
+  const isTeamMode =
+    gameMode === 'tdm' || gameMode === 'tdm_warzone' || gameMode === 'search_and_destroy';
 
   const handleDeploySolo = (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,7 +103,8 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
       heroId,
       gameMode,
       mapId,
-      gameMode === 'tdm' ? selectedTeam : undefined
+      isTeamMode ? selectedTeam : undefined,
+      { maxPlayers, botCount: Math.min(rivalCrewCount, maxPlayers - 1) }
     );
   };
 
@@ -137,7 +148,7 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
             <span className="text-amber-500 font-mono not-italic">0</span>
           </h1>
           <p className="text-xs text-slate-400 mt-1 max-w-md mx-auto">
-            Play solo anytime against tactical AI squads. Your score automatically syncs to the persistent leaderboard when your run completes.
+            Play solo anytime against Nigerian Rival Business Crews. Your score syncs to the persistent leaderboard when your run completes.
           </p>
         </div>
 
@@ -147,7 +158,7 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
             <div className="flex items-center justify-between mb-2">
               <label className="block text-[11px] uppercase tracking-widest text-slate-300 font-bold flex items-center gap-1.5">
                 <Swords className="w-3.5 h-3.5 text-amber-400" />
-                <span>Select Combat Operative</span>
+                <span>Select Combat Warrior</span>
               </label>
               <span className="text-[10px] font-mono text-slate-400">Click to preview & equip</span>
             </div>
@@ -248,7 +259,7 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
             <div>
               <div className="flex justify-between items-center mb-1.5">
                 <label className="text-[10px] uppercase tracking-widest text-slate-400 font-bold">
-                  Leaderboard Callsign
+                  Warrior Name
                 </label>
                 {onOpenSettings && (
                   <button
@@ -257,7 +268,7 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
                     className="text-[10px] text-amber-400 hover:text-amber-300 font-mono font-bold flex items-center gap-1 cursor-pointer"
                   >
                     <Settings className="w-3 h-3" />
-                    <span>CHANGE CALLSIGN</span>
+                    <span>CHANGE NAME</span>
                   </button>
                 )}
               </div>
@@ -340,15 +351,25 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
               <div>
                 <span className="text-[10px] font-mono tracking-widest text-amber-400 uppercase font-bold flex items-center gap-1.5">
                   <ShoppingBag className="w-3.5 h-3.5" />
-                  Operative Loadout & Arsenal
+                  Warrior Loadout & Arsenal
                 </span>
               </div>
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <div className="bg-black/60 border border-amber-500/40 px-3 py-1 rounded-lg flex items-center gap-1.5 text-xs font-mono">
                   <Coins className="w-3.5 h-3.5 text-amber-400" />
                   <span className="font-bold text-amber-300">{playerCoins.toLocaleString()}</span>
                   <span className="text-[9px] text-slate-500">COINS</span>
                 </div>
+                {onOpenSkills && (
+                  <button
+                    type="button"
+                    onClick={onOpenSkills}
+                    className="px-3 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 font-bold font-mono text-xs transition-all cursor-pointer flex items-center gap-1.5"
+                  >
+                    <Zap className="w-3.5 h-3.5" />
+                    <span>SKILLS ({equippedSkills.length}/2)</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onOpenShop}
@@ -360,7 +381,7 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs font-mono">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs font-mono">
               <div className="bg-slate-900/80 border border-slate-700/80 p-2.5 rounded-lg">
                 <span className="text-[9px] uppercase text-slate-400 block mb-1">Primary Weapon</span>
                 <div className="font-black text-white truncate">{equippedWeapon.name}</div>
@@ -383,20 +404,30 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
                 <span className="text-[9px] uppercase text-slate-400 block mb-1">Sentry Turrets [T]</span>
                 <div className="font-black text-emerald-400">{turretCount} / 5 Ready</div>
               </div>
+              <div className="bg-slate-900/80 border border-slate-700/80 p-2.5 rounded-lg">
+                <span className="text-[9px] uppercase text-slate-400 block mb-1">Combat Skills</span>
+                <div className="font-black text-sky-300 truncate">
+                  {equippedSkills.length > 0
+                    ? equippedSkills.map((id) => COMBAT_SKILL_MAP[id]?.name || id).join(' · ')
+                    : 'None equipped'}
+                </div>
+              </div>
             </div>
           </div>
 
-          {/* Mode Selection */}
+          {/* Mode Selection + Custom Room Size */}
           <div className="bg-[#080c18]/90 border border-slate-800 rounded-xl p-4 space-y-3">
             <label className="block text-[10px] uppercase tracking-widest text-slate-400 font-bold flex items-center gap-1.5">
               <Swords className="w-3.5 h-3.5 text-amber-400" />
               <span>Solo Combat Mode</span>
             </label>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               {[
-                { id: 'ffa' as GameMode, label: 'Free For All', desc: '120s solo deathmatch' },
-                { id: 'tdm' as GameMode, label: 'Squad TDM', desc: 'Alpha vs Bravo AI' },
-                { id: 'br' as GameMode, label: 'Battle Royale', desc: 'Shrinking zone • 1 life' },
+                { id: 'ffa' as GameMode, label: 'Free For All', desc: '300s arena battle' },
+                { id: 'tdm' as GameMode, label: 'TDM (2 Teams)', desc: 'Zones A–D • 100|100 lives' },
+                { id: 'tdm_warzone' as GameMode, label: 'TDM Warzone (4 Teams)', desc: 'Zones A–H • 4 squads' },
+                { id: 'br' as GameMode, label: 'Battle Royale', desc: 'Shrinking storm • 1 life' },
+                { id: 'search_and_destroy' as GameMode, label: 'Search & Destroy', desc: '8 rounds × 120s tactical' },
                 { id: 'training' as GameMode, label: 'Training', desc: '180s drills & practice' },
               ].map((m) => (
                 <button
@@ -410,7 +441,7 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
                   }`}
                 >
                   <span className="font-bold text-xs uppercase flex items-center gap-1">
-                    {m.id === 'training' && <Bot className="w-3.5 h-3.5 text-emerald-400" />}
+                    {m.id === 'training' && <Store className="w-3.5 h-3.5 text-emerald-400" />}
                     <span>{m.label}</span>
                   </span>
                   <span className="text-[10px] text-slate-400 mt-1">{m.desc}</span>
@@ -418,38 +449,69 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
               ))}
             </div>
 
-            {gameMode === 'tdm' && (
+            {isTeamMode && (
               <div className="pt-2 border-t border-slate-800/80">
                 <label className="block text-[10px] uppercase tracking-widest text-slate-400 font-bold mb-1.5 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-sky-400" />
                   <span>Choose Your Squad</span>
                 </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTeam('alpha')}
-                    className={`py-1.5 px-2 rounded border text-[11px] font-mono font-bold cursor-pointer ${
-                      selectedTeam === 'alpha'
-                        ? 'bg-sky-950 border-sky-400 text-sky-300'
-                        : 'bg-slate-900/50 border-slate-800 text-sky-500'
-                    }`}
-                  >
-                    Squad Alpha (Blue)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedTeam('bravo')}
-                    className={`py-1.5 px-2 rounded border text-[11px] font-mono font-bold cursor-pointer ${
-                      selectedTeam === 'bravo'
-                        ? 'bg-rose-950 border-rose-400 text-rose-300'
-                        : 'bg-slate-900/50 border-slate-800 text-rose-500'
-                    }`}
-                  >
-                    Squad Bravo (Red)
-                  </button>
+                <div className={`grid gap-2 ${gameMode === 'tdm_warzone' ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'}`}>
+                  {(gameMode === 'tdm_warzone'
+                    ? (['alpha', 'bravo', 'charlie', 'delta'] as TeamId[])
+                    : (['alpha', 'bravo'] as TeamId[])
+                  ).map((tId) => (
+                    <button
+                      key={tId}
+                      type="button"
+                      onClick={() => setSelectedTeam(tId)}
+                      className={`py-1.5 px-2 rounded border text-[11px] font-mono font-bold uppercase cursor-pointer ${
+                        selectedTeam === tId
+                          ? 'bg-sky-950 border-amber-400 text-amber-300'
+                          : 'bg-slate-900/50 border-slate-800 text-slate-400'
+                      }`}
+                    >
+                      Squad {tId}
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
+
+            {/* Custom Arena Slots & Rival Business Crew Count */}
+            <div className="pt-2 border-t border-slate-800/80 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs font-mono">
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-400 uppercase mb-1">
+                  <span>Room Capacity (Default 8 / 4v4)</span>
+                  <span className="text-amber-300 font-bold">{maxPlayers} Warriors</span>
+                </div>
+                <input
+                  type="range"
+                  min={2}
+                  max={18}
+                  value={maxPlayers}
+                  onChange={(e) => {
+                    const nextMax = Number(e.target.value);
+                    setMaxPlayers(nextMax);
+                    setRivalCrewCount((prev) => Math.min(prev, nextMax - 1));
+                  }}
+                  className="w-full accent-amber-400 cursor-pointer"
+                />
+              </div>
+              <div>
+                <div className="flex justify-between text-[10px] text-slate-400 uppercase mb-1">
+                  <span>Rival Business Crews</span>
+                  <span className="text-emerald-300 font-bold">{Math.min(rivalCrewCount, maxPlayers - 1)} Crews</span>
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={Math.max(1, maxPlayers - 1)}
+                  value={Math.min(rivalCrewCount, Math.max(1, maxPlayers - 1))}
+                  onChange={(e) => setRivalCrewCount(Number(e.target.value))}
+                  className="w-full accent-emerald-400 cursor-pointer"
+                />
+              </div>
+            </div>
           </div>
 
           <button
@@ -458,14 +520,14 @@ export const JoinLobbyModal: React.FC<JoinLobbyModalProps> = ({
           >
             <Zap className="w-4 h-4 fill-black" />
             <span>
-              DEPLOY SOLO RUN • {selectedHero.name.toUpperCase()} ({gameMode.toUpperCase()})
+              DEPLOY SOLO RUN • {selectedHero.name.toUpperCase()} ({gameMode.replace(/_/g, ' ').toUpperCase()})
             </span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>
 
         <div className="mt-5 pt-3 border-t border-slate-800/80 text-center text-slate-500 text-[11px] font-mono">
-          Controls: WASD Move • Mouse Aim • Auto-Fire • Space Ability • R Reload • T Turret • G Grenade • H Change Hero
+          Controls: WASD Move • Mouse Aim • Auto-Fire • Space Ability • R Reload • T Turret • G Grenade • H Change Warrior
         </div>
       </div>
     </div>

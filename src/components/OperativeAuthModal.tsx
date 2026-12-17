@@ -55,7 +55,7 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
   const [issuedRecoveryKey, setIssuedRecoveryKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string; blocked?: boolean } | null>(null);
   const [dbWarning, setDbWarning] = useState<string | null>(null);
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
 
@@ -108,7 +108,7 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
     e.preventDefault();
     const cleanCallsign = callsignInput.trim().toUpperCase();
     if (!cleanCallsign) {
-      setFeedback({ type: 'error', message: 'Please enter an operative callsign.' });
+      setFeedback({ type: 'error', message: 'Please enter a Warrior Name.' });
       return;
     }
 
@@ -199,7 +199,7 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
           type: 'success',
           message:
             mode === 'register'
-              ? `Operative [${verifiedName}] created! Your runs now qualify for the Leaderboard.`
+              ? `Obara Warrior [${verifiedName}] created! Your runs now qualify for the Leaderboard.`
               : mode === 'reset'
               ? `PIN updated for [${verifiedName}]. Save your new Recovery Key below.`
               : `Signed in as [${verifiedName}]. Leaderboard sync enabled!`,
@@ -207,7 +207,10 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
       } else {
         setFeedback({
           type: 'error',
-          message: data.error || `Authentication failed (HTTP ${res.status}). Check your callsign and PIN.`,
+          blocked: res.status === 423 || Boolean(data.blocked),
+          message:
+            data.error ||
+            `Authentication failed (HTTP ${res.status}). Check your Warrior Name and PIN.`,
         });
       }
     } catch (err: any) {
@@ -252,7 +255,7 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
             </div>
             <div>
               <div className="text-[10px] font-mono uppercase tracking-widest text-sky-400 font-bold flex items-center gap-2">
-                <span>OPERATIVE IDENTITY</span>
+                <span>OBARA IDENTITY</span>
                 <span
                   className={`px-1.5 py-0.5 rounded text-[9px] font-mono border ${
                     isSignedIn
@@ -264,7 +267,7 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
                 </span>
               </div>
               <h2 className="text-lg sm:text-xl font-black italic tracking-wide uppercase font-mono text-white">
-                OPERATIVE ACCOUNT &amp; PIN
+                OBARA ACCOUNT &amp; PIN
               </h2>
             </div>
           </div>
@@ -296,14 +299,14 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
           <div className="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 text-[11px] font-mono text-slate-300 leading-relaxed space-y-1">
             <div className="text-sky-400 font-bold uppercase flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5" />
-              <span>Leaderboard Entry Requires a Callsign + PIN</span>
+              <span>Leaderboard Entry Requires a Warrior Name + PIN</span>
             </div>
             <p className="text-slate-400">
-              Anyone can play solo as a Guest, but only PIN-verified Operatives keep their unique callsign and post scores to the Global &amp; Sector 8 Leaderboards.
+              Anyone can play solo as a Guest, but only PIN-verified Obara Warriors keep their unique Warrior Name and post scores to the Global &amp; Sector 8 Leaderboards. Five wrong PIN attempts will permanently block the account.
             </p>
             {hasPendingRunToSync && !isSignedIn && (
               <p className="text-amber-300 font-bold pt-1">
-                Sign in or create an Operative below to immediately submit your finished run to the Leaderboard.
+                Sign in or create an Obara Profile below to immediately submit your finished run to the Leaderboard.
               </p>
             )}
           </div>
@@ -313,6 +316,8 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
               className={`p-3 rounded-lg border text-xs font-mono flex items-start gap-2.5 ${
                 feedback.type === 'success'
                   ? 'bg-emerald-950/60 border-emerald-500 text-emerald-300'
+                  : feedback.blocked
+                  ? 'bg-red-950/80 border-red-500 text-red-200 shadow-[0_0_20px_rgba(239,68,68,0.25)]'
                   : 'bg-rose-950/60 border-rose-500 text-rose-300'
               }`}
             >
@@ -321,7 +326,22 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
               ) : (
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
               )}
-              <span>{feedback.message}</span>
+              <div className="space-y-1.5">
+                {feedback.blocked && (
+                  <div className="text-[11px] font-black uppercase tracking-wider text-amber-300">
+                    ACCOUNT PERMANENTLY BLOCKED (5 FAILED PIN ATTEMPTS)
+                  </div>
+                )}
+                <div>{feedback.message}</div>
+                {feedback.blocked && (
+                  <a
+                    href="mailto:oyekumonster.support@gmail.com?subject=Obara%20Account%20Unlock%20Request"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-black font-black text-[11px] uppercase"
+                  >
+                    Email oyekumonster.support@gmail.com
+                  </a>
+                )}
+              </div>
             </div>
           )}
 
@@ -361,7 +381,7 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
                   </div>
                   <div>
                     <div className="text-[10px] font-mono text-emerald-400 uppercase tracking-wider font-bold">
-                      VERIFIED OPERATIVE
+                      VERIFIED OBARA WARRIOR
                     </div>
                     <div className="text-lg font-black font-mono text-white tracking-wide">
                       {profile.callsign.toUpperCase()}
@@ -383,7 +403,7 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
                 <div className="bg-slate-950/70 p-2 rounded-lg border border-slate-800 text-center">
                   <div className="text-[9px] font-mono text-slate-400 uppercase flex items-center justify-center gap-1">
                     <Coins className="w-3 h-3 text-amber-400" />
-                    <span>CREDITS</span>
+                    <span>TOKENS</span>
                   </div>
                   <div className="text-sm font-black font-mono text-amber-400">
                     {profile.tokens.toLocaleString()}
@@ -478,14 +498,14 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
           <form onSubmit={handleSubmit} className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3">
             <div>
               <label className="block text-[11px] font-mono uppercase text-slate-400 mb-1">
-                Operative Callsign (3–16 chars: A-Z, 0-9, _ or -)
+                Warrior Name (3–16 chars: A-Z, 0-9, _ or -)
               </label>
               <input
                 type="text"
                 maxLength={16}
                 value={callsignInput}
                 onChange={(e) => setCallsignInput(e.target.value.toUpperCase())}
-                placeholder="e.g. VANGUARD_8"
+                placeholder="e.g. OYEKU_WARRIOR"
                 className="w-full bg-slate-950 border border-slate-700 focus:border-sky-400 rounded-lg px-3 py-2 text-sm font-mono text-white uppercase tracking-wider outline-none transition-colors"
               />
             </div>
@@ -534,7 +554,7 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
                   className="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-lg px-3 py-2 text-sm font-mono text-white outline-none transition-colors"
                 />
                 <p className="text-[10px] font-mono text-slate-500 mt-1">
-                  Callsign creation is rate-limited (max 3 new accounts per hour) to keep leaderboards fair.
+                  Obara profile creation is rate-limited (max 3 new profiles per hour) to keep leaderboards fair.
                 </p>
               </div>
             )}
@@ -547,10 +567,10 @@ export const OperativeAuthModal: React.FC<OperativeAuthModalProps> = ({
               {isLoading ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Key className="w-3.5 h-3.5" />}
               <span>
                 {mode === 'register'
-                  ? 'CREATE OPERATIVE & CLAIM CALLSIGN'
+                  ? 'CREATE OBARA PROFILE & CLAIM NAME'
                   : mode === 'reset'
                   ? 'RESET PIN & SIGN IN'
-                  : 'SIGN IN TO OPERATIVE'}
+                  : 'SIGN IN TO OBARA ACCOUNT'}
               </span>
             </button>
           </form>

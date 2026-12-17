@@ -4,8 +4,9 @@ import {
   MAP_OPTIONS,
   applyLocalMatchProgression,
 } from '../game/loadoutData';
+import { getNextMapId } from '../game/modeLogic';
 import { SoloMatchSummary } from '../game/soloEngine';
-import { Trophy, MapPin, Coins, CheckCircle2, RefreshCw, Play, Home, Swords, Lock } from 'lucide-react';
+import { Trophy, MapPin, Coins, CheckCircle2, RefreshCw, Play, Home, Swords, Lock, Clock } from 'lucide-react';
 import { sounds } from '../game/audio';
 import { PostMatchProgression } from './PostMatchProgression';
 
@@ -22,6 +23,8 @@ interface MatchEndVoteModalProps {
   onDeployNext: (mapId: MapId, gameMode: GameMode) => void;
   onOpenLeaderboard: () => void;
   onReturnToMenu: () => void;
+  isMultiplayer?: boolean;
+  phaseEndsAt?: number;
 }
 
 const CSS = `
@@ -41,9 +44,74 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
   onDeployNext,
   onOpenLeaderboard,
   onReturnToMenu,
+  isMultiplayer = false,
+  phaseEndsAt,
 }) => {
-  const [selectedMap, setSelectedMap] = useState<MapId>(summary?.mapId || 'cyber-complex');
+  const nextAutoMap = getNextMapId(summary?.mapId || 'cyber-complex');
+  const [selectedMap, setSelectedMap] = useState<MapId>(nextAutoMap);
   const [selectedMode, setSelectedMode] = useState<GameMode>(summary?.gameMode || 'ffa');
+  const [autoRotatePaused, setAutoRotatePaused] = useState<boolean>(false);
+  const [rotateSecLeft, setRotateSecLeft] = useState<number>(() =>
+    phaseEndsAt ? Math.max(0, Math.ceil((phaseEndsAt - Date.now()) / 1000)) : 30
+  );
+
+  const latestRef = useRef({
+    onDeployNext,
+    selectedMap,
+    selectedMode,
+    isMultiplayer,
+    autoRotatePaused,
+  });
+  latestRef.current = {
+    onDeployNext,
+    selectedMap,
+    selectedMode,
+    isMultiplayer,
+    autoRotatePaused,
+  };
+
+  const deadlineRef = useRef<number>(phaseEndsAt || Date.now() + 30_000);
+  const pausedRemainingRef = useRef<number | null>(null);
+  const triggeredDeployRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (latestRef.current.isMultiplayer) return;
+    if (autoRotatePaused) {
+      pausedRemainingRef.current = Math.max(1000, deadlineRef.current - Date.now());
+    } else if (pausedRemainingRef.current !== null) {
+      deadlineRef.current = Date.now() + pausedRemainingRef.current;
+      pausedRemainingRef.current = null;
+    }
+  }, [autoRotatePaused]);
+
+  useEffect(() => {
+    deadlineRef.current = phaseEndsAt || Date.now() + 30_000;
+    pausedRemainingRef.current = null;
+    triggeredDeployRef.current = false;
+
+    const tickCountdown = () => {
+      const state = latestRef.current;
+      if (!state.isMultiplayer && state.autoRotatePaused) {
+        const pausedRem = pausedRemainingRef.current ?? Math.max(0, deadlineRef.current - Date.now());
+        setRotateSecLeft(Math.max(0, Math.ceil(pausedRem / 1000)));
+        return;
+      }
+
+      const targetDeadline = state.isMultiplayer && phaseEndsAt ? phaseEndsAt : deadlineRef.current;
+      const remMs = Math.max(0, targetDeadline - Date.now());
+      setRotateSecLeft(Math.max(0, Math.ceil(remMs / 1000)));
+
+      if (!state.isMultiplayer && remMs <= 0 && !triggeredDeployRef.current) {
+        triggeredDeployRef.current = true;
+        window.clearInterval(interval);
+        state.onDeployNext(state.selectedMap, state.selectedMode);
+      }
+    };
+
+    tickCountdown();
+    const interval = window.setInterval(tickCountdown, 250);
+    return () => window.clearInterval(interval);
+  }, [isMultiplayer, phaseEndsAt]);
 
   const isVictory = Boolean(summary?.isVictory);
   const kills = summary?.kills ?? localPlayer?.kills ?? 0;
@@ -152,7 +220,7 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
         {/* Coin payout */}
         {coinLines.length > 0 && (
           <div className="bg-amber-950/20 border border-amber-500/30 rounded-xl p-4 mb-5 font-mono text-[11px]">
-            <div className="text-[10px] uppercase tracking-widest text-amber-400 font-bold mb-1.5 flex items-center gap-1.5"><Coins className="w-3.5 h-3.5" />Match Credits</div>
+            <div className="text-[10px] uppercase tracking-widest text-amber-400 font-bold mb-1.5 flex items-center gap-1.5"><Coins className="w-3.5 h-3.5" />Payout</div>
             {coinLines.map((l, i) => (
               <div key={l.id} className="bk-up flex justify-between py-0.5" style={{ animationDelay: `${600 + i * 130}ms` }}>
                 <span className="text-slate-300">{l.label}</span>
@@ -181,6 +249,28 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
         )}
 
         <div className="mb-5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3 bg-sky-950/50 border border-sky-500/40 rounded-xl px-3.5 py-2.5 text-xs font-mono">
+            <div className="flex items-center gap-2 text-sky-200">
+              <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>
+                {isMultiplayer
+                  ? `Room auto-rotating to ${MAP_OPTIONS.find((m) => m.id === nextAutoMap)?.name || nextAutoMap} in ${rotateSecLeft}s (Mode locked)`
+                  : autoRotatePaused
+                  ? 'Auto-rotation paused — launch when ready'
+                  : `Auto-rotating to next map (${MAP_OPTIONS.find((m) => m.id === selectedMap)?.name || selectedMap}) in ${rotateSecLeft}s`}
+              </span>
+            </div>
+            {!isMultiplayer && (
+              <button
+                type="button"
+                onClick={() => setAutoRotatePaused((v) => !v)}
+                className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[10px] font-bold text-slate-200 cursor-pointer"
+              >
+                {autoRotatePaused ? 'RESUME TIMER' : 'PAUSE TIMER'}
+              </button>
+            )}
+          </div>
+
           <label className="text-xs font-mono uppercase tracking-widest text-slate-300 font-bold flex items-center gap-1.5 mb-2"><MapPin className="w-3.5 h-3.5 text-amber-400" /><span>Select Next Arena Map</span></label>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             {MAP_OPTIONS.map((map) => {
@@ -199,12 +289,14 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
 
         <div className="mb-6">
           <label className="text-xs font-mono uppercase tracking-widest text-slate-300 font-bold flex items-center gap-1.5 mb-2"><Swords className="w-3.5 h-3.5 text-sky-400" /><span>Select Next Combat Mode</span></label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             {[
-              { id: 'ffa' as GameMode, name: 'FFA Blitz', desc: '120s solo deathmatch' },
-              { id: 'tdm' as GameMode, name: 'Squad TDM', desc: 'Alpha vs Bravo AI' },
+              { id: 'ffa' as GameMode, name: 'Free For All', desc: '300s deathmatch' },
+              { id: 'tdm' as GameMode, name: 'TDM (2 Teams)', desc: 'Zones A–D • 100|100 lives' },
+              { id: 'tdm_warzone' as GameMode, name: 'TDM Warzone (4 Teams)', desc: 'Zones A–H • 4 squads' },
               { id: 'br' as GameMode, name: 'Battle Royale', desc: 'Shrinking storm • 1 life' },
-              { id: 'training' as GameMode, name: 'Training Drills', desc: 'Combat drills' },
+              { id: 'search_and_destroy' as GameMode, name: 'Search & Destroy', desc: '8 rounds × 120s tactical' },
+              { id: 'training' as GameMode, name: 'Training Drills', desc: 'Practice range' },
             ].map((m) => {
               const isSelected = selectedMode === m.id;
               return (
@@ -221,7 +313,7 @@ export const MatchEndVoteModal: React.FC<MatchEndVoteModalProps> = ({
           <button onClick={onReturnToMenu} className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 hover:text-white font-mono text-xs font-bold uppercase flex items-center gap-2 cursor-pointer transition-colors"><Home className="w-4 h-4" /><span>COMMAND CENTER</span></button>
           <div className="flex flex-wrap items-center gap-2.5">
             <button onClick={onOpenLeaderboard} className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/40 text-amber-300 font-mono text-xs font-bold uppercase flex items-center gap-2 cursor-pointer transition-colors"><Trophy className="w-4 h-4 text-amber-400" /><span>LEADERBOARD</span></button>
-            <button onClick={() => onDeployNext(selectedMap, selectedMode)} className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-[0_0_20px_rgba(245,158,11,0.4)] transition-all"><Play className="w-4 h-4 fill-black" /><span>PLAY AGAIN ({selectedMode.toUpperCase()})</span></button>
+            <button onClick={() => onDeployNext(selectedMap, selectedMode)} className="px-6 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-[0_0_20px_rgba(245,158,11,0.4)] transition-all"><Play className="w-4 h-4 fill-black" /><span>PLAY AGAIN ({selectedMode.replace(/_/g, ' ').toUpperCase()})</span></button>
           </div>
         </div>
       </div>

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { PlayerState, Wall, SoundEcho, GameMode, TeamId, Turret, SafeZone } from '../types/game';
+import { PlayerState, Wall, SoundEcho, GameMode, TeamId, Turret, SafeZone, CaptureZone, CompanionUnit, SearchDestroyState } from '../types/game';
 import { MAP_CONFIG } from '../game/constants';
-import { Maximize2, Minimize2, Users, Target, Shield } from 'lucide-react';
+import { getTeamColorHex } from '../game/visuals';
+import { Maximize2, Minimize2, Target } from 'lucide-react';
 
 interface MiniMapProps {
   player: PlayerState | null;
@@ -9,7 +10,11 @@ interface MiniMapProps {
   walls: Wall[];
   soundEchoes: SoundEcho[];
   gameMode?: GameMode;
-  teamScores?: { alpha: number; bravo: number };
+  teamScores?: Record<TeamId, number>;
+  teamLives?: Record<TeamId, number>;
+  captureZones?: CaptureZone[];
+  companions?: CompanionUnit[];
+  searchDestroy?: SearchDestroyState;
   radarActive?: boolean;
   safeZone?: SafeZone;
   turrets?: Turret[];
@@ -22,6 +27,10 @@ export const MiniMap: React.FC<MiniMapProps> = ({
   soundEchoes,
   gameMode = 'ffa',
   teamScores,
+  teamLives,
+  captureZones = [],
+  companions = [],
+  searchDestroy,
   radarActive = false,
   safeZone,
   turrets = [],
@@ -155,6 +164,71 @@ export const MiniMap: React.FC<MiniMapProps> = ({
           ctx.stroke();
         }
         ctx.restore();
+      }
+
+      // Draw Capture Zones (A-D in TDM, A-H in Warzone)
+      if (captureZones && captureZones.length > 0) {
+        for (const z of captureZones) {
+          const zx = z.x * scale + offsetX;
+          const zy = z.y * scale + offsetY;
+          const zRad = Math.max(4, z.radius * scale);
+          const zCol = getTeamColorHex(z.ownerTeam);
+          if (zx + zRad < 0 || zx - zRad > size || zy + zRad < 0 || zy - zRad > size) continue;
+
+          ctx.save();
+          ctx.fillStyle = z.ownerTeam ? `${zCol}33` : 'rgba(148, 163, 184, 0.14)';
+          ctx.strokeStyle = zCol;
+          ctx.lineWidth = 1.3;
+          ctx.beginPath();
+          ctx.arc(zx, zy, zRad, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 7px monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(z.label, zx, zy);
+          ctx.restore();
+        }
+      }
+
+      // Draw Search & Destroy Sites
+      if (searchDestroy && searchDestroy.sites.length > 0) {
+        for (const site of searchDestroy.sites) {
+          const sx = site.x * scale + offsetX;
+          const sy = site.y * scale + offsetY;
+          if (sx < 2 || sx > size - 2 || sy < 2 || sy > size - 2) continue;
+          const isPlanted = searchDestroy.plantedSiteId === site.id;
+          ctx.save();
+          ctx.strokeStyle = isPlanted ? '#ef4444' : '#f59e0b';
+          ctx.fillStyle = isPlanted ? 'rgba(239,68,68,0.35)' : 'rgba(245,158,11,0.25)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.rect(sx - 5, sy - 5, 10, 10);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 7px monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(site.label, sx, sy);
+          ctx.restore();
+        }
+      }
+
+      // Draw Companion Units (Hounds / Spirits)
+      if (companions && companions.length > 0) {
+        for (const c of companions) {
+          if (c.kind === 'sword') continue;
+          const cx = c.x * scale + offsetX;
+          const cy = c.y * scale + offsetY;
+          if (cx < 2 || cx > size - 2 || cy < 2 || cy > size - 2) continue;
+          ctx.fillStyle = c.kind === 'hound' ? '#ef4444' : '#38bdf8';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
       }
 
       // Draw Deployable Turrets on Minimap
@@ -326,7 +400,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
 
     animId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(animId);
-  }, [player, players, walls, soundEchoes, isFullMap, radarActive, safeZone, turrets]);
+  }, [player, players, walls, soundEchoes, isFullMap, radarActive, safeZone, turrets, captureZones, companions, searchDestroy]);
 
   if (isCollapsed) {
     return (
@@ -346,7 +420,20 @@ export const MiniMap: React.FC<MiniMapProps> = ({
 
   const teamAlphaScore = teamScores?.alpha ?? 0;
   const teamBravoScore = teamScores?.bravo ?? 0;
+  const teamCharlieScore = teamScores?.charlie ?? 0;
+  const teamDeltaScore = teamScores?.delta ?? 0;
   const myTeam = player?.team;
+
+  const radarTitle =
+    gameMode === 'tdm'
+      ? 'TDM RADAR'
+      : gameMode === 'tdm_warzone'
+      ? 'WARZONE 4-TEAM'
+      : gameMode === 'search_and_destroy'
+      ? 'S&D RADAR'
+      : gameMode === 'br'
+      ? 'STORM RADAR'
+      : 'FFA RADAR';
 
   return (
     <div className="fixed top-2 left-2 md:top-4 md:left-4 z-40 pointer-events-auto select-none">
@@ -355,9 +442,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
         <div className="bg-slate-900/90 border-b border-slate-800 px-2.5 py-1.5 flex items-center justify-between text-[10px] font-mono">
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_6px_rgba(52,211,153,0.8)]" />
-            <span className="font-bold text-slate-200 tracking-wider">
-              {gameMode === 'tdm' ? 'TDM RADAR' : 'FFA RADAR'}
-            </span>
+            <span className="font-bold text-slate-200 tracking-wider">{radarTitle}</span>
           </div>
 
           <div className="flex items-center gap-1">
@@ -378,17 +463,35 @@ export const MiniMap: React.FC<MiniMapProps> = ({
           </div>
         </div>
 
-        {/* Team Score Ticker (In Team Deathmatch) */}
-        {gameMode === 'tdm' && (
-          <div className="bg-slate-900/70 border-b border-slate-800/80 px-2.5 py-1 flex items-center justify-between text-[9px] font-mono font-bold">
+        {/* Team Score / Lives Ticker */}
+        {(gameMode === 'tdm' || gameMode === 'search_and_destroy') && (
+          <div className="bg-slate-900/70 border-b border-slate-800/80 px-2.5 py-1 flex items-center justify-between text-[9px] font-mono font-bold tabular-nums">
             <div className={`flex items-center gap-1 ${myTeam === 'alpha' ? 'text-sky-400 ring-1 ring-sky-400/30 px-1 rounded' : 'text-slate-400'}`}>
               <span>ALPHA:</span>
               <span className="text-white">{teamAlphaScore}</span>
+              {gameMode === 'tdm' && teamLives && <span className="text-[8px] text-sky-400/80">({teamLives.alpha})</span>}
             </div>
             <span className="text-slate-600">VS</span>
             <div className={`flex items-center gap-1 ${myTeam === 'bravo' ? 'text-rose-400 ring-1 ring-rose-400/30 px-1 rounded' : 'text-slate-400'}`}>
               <span>BRAVO:</span>
               <span className="text-white">{teamBravoScore}</span>
+              {gameMode === 'tdm' && teamLives && <span className="text-[8px] text-rose-400/80">({teamLives.bravo})</span>}
+            </div>
+          </div>
+        )}
+        {gameMode === 'tdm_warzone' && (
+          <div className="bg-slate-900/70 border-b border-slate-800/80 px-2 py-1 grid grid-cols-2 gap-1 text-[8px] font-mono font-bold tabular-nums">
+            <div className={`flex justify-between px-1 rounded ${myTeam === 'alpha' ? 'text-sky-400 ring-1 ring-sky-400/40' : 'text-sky-300/80'}`}>
+              <span>ALP</span><span>{teamAlphaScore} ({teamLives?.alpha ?? 100})</span>
+            </div>
+            <div className={`flex justify-between px-1 rounded ${myTeam === 'bravo' ? 'text-rose-400 ring-1 ring-rose-400/40' : 'text-rose-300/80'}`}>
+              <span>BRV</span><span>{teamBravoScore} ({teamLives?.bravo ?? 100})</span>
+            </div>
+            <div className={`flex justify-between px-1 rounded ${myTeam === 'charlie' ? 'text-amber-400 ring-1 ring-amber-400/40' : 'text-amber-300/80'}`}>
+              <span>CHR</span><span>{teamCharlieScore} ({teamLives?.charlie ?? 100})</span>
+            </div>
+            <div className={`flex justify-between px-1 rounded ${myTeam === 'delta' ? 'text-emerald-400 ring-1 ring-emerald-400/40' : 'text-emerald-300/80'}`}>
+              <span>DLT</span><span>{teamDeltaScore} ({teamLives?.delta ?? 100})</span>
             </div>
           </div>
         )}
@@ -421,7 +524,7 @@ export const MiniMap: React.FC<MiniMapProps> = ({
             <span className="flex items-center gap-0.5">
               <span className="w-1.5 h-1.5 rounded-full bg-white shadow-sm" /> YOU
             </span>
-            {gameMode === 'tdm' && (
+            {(gameMode === 'tdm' || gameMode === 'tdm_warzone' || gameMode === 'search_and_destroy') && (
               <span className="flex items-center gap-0.5 text-emerald-400">
                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> SQUAD
               </span>

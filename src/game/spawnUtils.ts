@@ -1,4 +1,4 @@
-import { GameMode, PlayerState, TeamId, Wall } from '../types/game';
+import { CaptureZone, GameMode, PlayerState, SearchDestroyState, TeamId, Wall } from '../types/game';
 import { MAP_CONFIG } from './constants';
 import { resolveWallCollision } from './raycast';
 
@@ -8,10 +8,66 @@ export interface SpawnPointResult {
   angle: number;
 }
 
+function getTeamBaseCandidates(team: TeamId, mode: GameMode, W: number, H: number, snd?: SearchDestroyState): { x: number; y: number }[] {
+  if (mode === 'search_and_destroy' && snd) {
+    const isAttacking = team === snd.attackingTeam;
+    if (isAttacking) {
+      return [
+        { x: 220, y: H - 220 },
+        { x: 340, y: H - 220 },
+        { x: 220, y: H - 360 },
+        { x: 460, y: H - 260 },
+      ];
+    }
+    return [
+      { x: W - 240, y: 240 },
+      { x: W - 360, y: 240 },
+      { x: W - 240, y: 380 },
+      { x: W - 460, y: 280 },
+    ];
+  }
+
+  switch (team) {
+    case 'alpha':
+      return [
+        { x: 170, y: 170 },
+        { x: 290, y: 170 },
+        { x: 170, y: 290 },
+        { x: 460, y: 170 },
+        { x: 170, y: 460 },
+      ];
+    case 'bravo':
+      return [
+        { x: W - 170, y: H - 170 },
+        { x: W - 290, y: H - 170 },
+        { x: W - 170, y: H - 290 },
+        { x: W - 460, y: H - 170 },
+        { x: W - 170, y: H - 460 },
+      ];
+    case 'charlie':
+      return [
+        { x: W - 170, y: 170 },
+        { x: W - 290, y: 170 },
+        { x: W - 170, y: 290 },
+        { x: W - 460, y: 170 },
+        { x: W - 170, y: 460 },
+      ];
+    case 'delta':
+      return [
+        { x: 170, y: H - 170 },
+        { x: 290, y: H - 170 },
+        { x: 170, y: H - 290 },
+        { x: 460, y: H - 170 },
+        { x: 170, y: H - 460 },
+      ];
+  }
+}
+
 /**
  * Selects a tactical spawn position that:
- * - In TDM: places Squad Alpha in the North-West base sector and Squad Bravo in the opposite South-East base sector.
- * - In FFA / BR / Training: places each combatant as far as possible (>= 900px preferred) from all other alive combatants.
+ * - In TDM / TDM Warzone: prioritizes safe anchors near controlled Capture Zones; falls back to team strongholds or far dispersion if 0 zones held.
+ * - In Search & Destroy: places Attackers vs Defenders on opposite tactical sides of the map.
+ * - In FFA / BR / Training: maximizes separation from all active combatants.
  */
 export function selectTacticalSpawn(params: {
   spawnPoints: { x: number; y: number }[];
@@ -19,41 +75,51 @@ export function selectTacticalSpawn(params: {
   existingPlayers: PlayerState[];
   gameMode: GameMode;
   team?: TeamId;
+  captureZones?: CaptureZone[];
+  searchDestroy?: SearchDestroyState;
 }): SpawnPointResult {
-  const { spawnPoints, walls, existingPlayers, gameMode, team } = params;
+  const { spawnPoints, walls, existingPlayers, gameMode, team, captureZones, searchDestroy } = params;
   const W = MAP_CONFIG.width;
   const H = MAP_CONFIG.height;
   const radius = MAP_CONFIG.playerRadius;
   const alivePlayers = existingPlayers.filter((p) => p.isAlive);
+  const isTeamMode = gameMode === 'tdm' || gameMode === 'tdm_warzone' || gameMode === 'search_and_destroy';
 
   let candidates: { x: number; y: number }[] = [];
 
-  if (gameMode === 'tdm' && team) {
-    if (team === 'alpha') {
-      // North-West quadrant stronghold (opposite Bravo)
+  if ((gameMode === 'tdm' || gameMode === 'tdm_warzone') && team) {
+    const ownedZones = (captureZones || []).filter((z) => z.ownerTeam === team && z.state === 'controlled');
+    if (ownedZones.length > 0) {
+      // Spawn near controlled capture zones if clear of immediate enemies
+      for (const z of ownedZones) {
+        const offsets = [
+          { dx: 0, dy: 0 },
+          { dx: 85, dy: 0 },
+          { dx: -85, dy: 0 },
+          { dx: 0, dy: 85 },
+          { dx: 0, dy: -85 },
+        ];
+        for (const off of offsets) {
+          const cx = Math.max(80, Math.min(W - 80, z.x + off.dx));
+          const cy = Math.max(80, Math.min(H - 80, z.y + off.dy));
+          const enemyNear = alivePlayers.some((p) => p.team !== team && Math.hypot(p.x - cx, p.y - cy) < 320);
+          if (!enemyNear) {
+            candidates.push({ x: cx, y: cy });
+          }
+        }
+      }
+    }
+
+    if (candidates.length === 0) {
+      // Fall back to team stronghold + far corners when holding 0 safe zones
       candidates = [
-        { x: 170, y: 170 },
-        { x: 290, y: 170 },
-        { x: 170, y: 290 },
-        { x: 460, y: 170 },
-        { x: 170, y: 460 },
-        { x: 210, y: 660 },
-        { x: 660, y: 200 },
-      ];
-    } else {
-      // South-East quadrant stronghold (opposite Alpha)
-      candidates = [
-        { x: W - 170, y: H - 170 },
-        { x: W - 290, y: H - 170 },
-        { x: W - 170, y: H - 290 },
-        { x: W - 460, y: H - 170 },
-        { x: W - 170, y: H - 460 },
-        { x: W - 210, y: H - 660 },
-        { x: W - 660, y: H - 200 },
+        ...getTeamBaseCandidates(team, gameMode, W, H),
+        ...spawnPoints,
       ];
     }
+  } else if (gameMode === 'search_and_destroy' && team) {
+    candidates = getTeamBaseCandidates(team, gameMode, W, H, searchDestroy);
   } else {
-    // Broad perimeter + map spawn points for maximum dispersion in FFA / BR / Training
     const perimeterExtras = [
       { x: 180, y: 180 },
       { x: W - 180, y: 180 },
@@ -71,7 +137,6 @@ export function selectTacticalSpawn(params: {
     candidates = [...spawnPoints, ...perimeterExtras];
   }
 
-  // Deduplicate & resolve clear of walls
   const resolvedCandidates = candidates.map((pt) => {
     const jitteredX = Math.max(radius + 50, Math.min(W - radius - 50, pt.x + (Math.random() - 0.5) * 28));
     const jitteredY = Math.max(radius + 50, Math.min(H - radius - 50, pt.y + (Math.random() - 0.5) * 28));
@@ -80,8 +145,8 @@ export function selectTacticalSpawn(params: {
 
   if (alivePlayers.length === 0) {
     const pick = resolvedCandidates[Math.floor(Math.random() * resolvedCandidates.length)] || {
-      x: gameMode === 'tdm' && team === 'bravo' ? W - 200 : 200,
-      y: gameMode === 'tdm' && team === 'bravo' ? H - 200 : 200,
+      x: isTeamMode && team === 'bravo' ? W - 200 : 200,
+      y: isTeamMode && team === 'bravo' ? H - 200 : 200,
     };
     return {
       x: pick.x,
@@ -101,7 +166,7 @@ export function selectTacticalSpawn(params: {
 
     for (const p of alivePlayers) {
       const d = Math.hypot(p.x - pt.x, p.y - pt.y);
-      if (gameMode === 'tdm' && team && p.team === team) {
+      if (isTeamMode && team && p.team === team) {
         if (d < minAllyDist) minAllyDist = d;
       } else {
         if (d < minEnemyDist) minEnemyDist = d;
@@ -112,9 +177,7 @@ export function selectTacticalSpawn(params: {
 
     const effectiveMinEnemy = enemyCount > 0 ? minEnemyDist : 2000;
     const avgEnemyDist = enemyCount > 0 ? totalEnemyDist / enemyCount : 2000;
-    // Penalize stacking right on top of a teammate
     const allyOverlapPenalty = minAllyDist < 90 ? (90 - minAllyDist) * 12 : 0;
-    // Slight randomization so identical ties pick different lanes
     const tieBreak = Math.random() * 45;
 
     const score = effectiveMinEnemy * 2.2 + avgEnemyDist * 0.35 - allyOverlapPenalty + tieBreak;

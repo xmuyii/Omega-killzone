@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import { WeaponId, EffectId, EquippedCosmetics, ProgressionState, CosmeticSlot } from '../types/game';
-import { LegalDocTab, LEGAL_CONFIG } from '../config/legal';
 import {
   CUSTOM_WEAPONS,
   SPECIAL_EFFECTS,
@@ -31,6 +30,7 @@ import { sounds } from '../game/audio';
 import * as juiceAudio from '../game/juiceAudio';
 import { RankInsignia, OduGlyph } from './RankInsignia';
 import { pushCosmetics } from '../utils/progressionApi';
+import { LegalTab, SKILL_BASED_DISCLOSURE } from './LegalModal';
 
 interface ShopModalProps {
   onClose: () => void;
@@ -38,7 +38,7 @@ interface ShopModalProps {
   onTurretBuy?: (newCount: number) => void;
   /** Fired whenever a cosmetic (skin/trail/camo/emblem) is bought or equipped. */
   onCosmeticChange?: (equipped: EquippedCosmetics, state: ProgressionState) => void;
-  onOpenLegal?: (tab: LegalDocTab) => void;
+  onOpenLegal?: (tab: LegalTab) => void;
 }
 
 type ShopTab = 'weapons' | 'effects' | 'turrets' | 'skins' | 'trails' | 'camos' | 'emblems';
@@ -278,7 +278,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({ onClose, onEquipChange, on
             <div className="bg-[#0b1020] border border-amber-500/40 px-3.5 py-2 rounded-xl flex items-center gap-2 shadow-inner">
               <Coins className="w-5 h-5 text-amber-400 animate-pulse" />
               <div>
-                <span className="text-[9px] font-mono text-slate-400 uppercase tracking-wider block leading-none">In-Game Credits</span>
+                <span className="text-[9px] font-mono text-slate-400 uppercase tracking-wider block leading-none">Warrior Funds</span>
                 <span className="text-lg font-black font-mono text-amber-400 tabular-nums">{coins.toLocaleString()}</span>
               </div>
             </div>
@@ -311,7 +311,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({ onClose, onEquipChange, on
               <Sparkles className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
               <div className="text-[11px] font-mono leading-relaxed text-slate-300">
                 <span className="text-amber-300 font-bold uppercase block mb-0.5">Armory Protocol // Orisha-forged arsenal</span>
-                Each weapon carries a designated <strong className="text-sky-400">Operative Synergy</strong>, but any operative can equip any weapon.
+                Each weapon carries a designated <strong className="text-sky-400">Warrior Synergy</strong>, but any warrior can equip any weapon.
                 {equippedCamo && equippedCamo.id !== 'plain_camo' && <> Your <strong className="text-amber-400">{equippedCamo.name}</strong> camo is applied.</>}
                 {equippedSkin && equippedSkin.id !== 'standard_issue' && <> Wearing <strong className="text-amber-400">{equippedSkin.name}</strong>.</>}
               </div>
@@ -330,6 +330,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({ onClose, onEquipChange, on
                           <div className="flex items-center gap-1.5 flex-wrap mb-1">
                             <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded" style={{ backgroundColor: `${w.color}20`, color: w.color, border: `1px solid ${w.color}40` }}>{w.category}</span>
                             {w.upgradeTier && <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">{w.upgradeTier}</span>}
+                            {typeof w.antiArmorMult === 'number' && w.antiArmorMult >= 1.2 && (
+                              <span className="text-[9px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                                Anti-Hound ×{w.antiArmorMult}
+                              </span>
+                            )}
                           </div>
                           <h3 className="text-base font-black text-white tracking-tight">{w.name}</h3>
                         </div>
@@ -444,7 +449,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({ onClose, onEquipChange, on
                   <div>
                     <span className="text-[10px] font-mono uppercase tracking-widest text-emerald-400 font-bold">Defensive Hardware</span>
                     <h3 className="text-lg sm:text-xl font-black text-white">Placeable Machine Gun Turret</h3>
-                    <p className="text-xs text-slate-400 mt-0.5">Autonomous 360° sentry. Locks onto enemy operatives within {TURRET_CONFIG.range}px.</p>
+                    <p className="text-xs text-slate-400 mt-0.5">Autonomous 360° sentry. Locks onto rival warriors within {TURRET_CONFIG.range}px.</p>
                   </div>
                 </div>
                 <div className="bg-slate-900 border border-slate-700/80 px-4 py-2.5 rounded-xl text-center">
@@ -475,20 +480,25 @@ export const ShopModal: React.FC<ShopModalProps> = ({ onClose, onEquipChange, on
           </div>
         )}
 
-        <div className="mt-5 pt-3 border-t border-slate-800 space-y-2 text-xs font-mono text-slate-400">
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
-            <div className="flex items-center gap-2"><Award className="w-4 h-4 text-amber-400 shrink-0" /><span>Earn in-game credits via kills (+12), assists (+6), wins, level-ups &amp; missions. Skins, trails &amp; emblems also unlock by rank.</span></div>
-            <button onClick={onClose} className="w-full sm:w-auto px-5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-lg border border-slate-700 transition-all cursor-pointer shrink-0">Done</button>
+        <div className="mt-5 pt-3 border-t border-slate-800 space-y-2.5">
+          <div className="bg-slate-900/70 border border-slate-800 rounded-lg px-3 py-2 text-[11px] font-mono text-slate-300 leading-relaxed">
+            {SKILL_BASED_DISCLOSURE}
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
-            <span>{LEGAL_CONFIG.complianceDisclosure}</span>
-            {onOpenLegal && (
-              <span className="flex items-center gap-2 text-slate-300 shrink-0">
-                <button type="button" onClick={() => onOpenLegal('terms')} className="hover:text-amber-400 underline underline-offset-2 cursor-pointer">Terms</button>
-                <span aria-hidden="true">·</span>
-                <button type="button" onClick={() => onOpenLegal('refunds')} className="hover:text-amber-400 underline underline-offset-2 cursor-pointer">Refund Policy</button>
-              </span>
-            )}
+          <div className="flex flex-col sm:flex-row items-center justify-between text-xs font-mono text-slate-400 gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Award className="w-4 h-4 text-amber-400 shrink-0" />
+              <span>Coins: kills (+12), assists (+6), wins, level-ups and missions.</span>
+              {onOpenLegal && (
+                <span className="inline-flex items-center gap-2 text-sky-400">
+                  <button type="button" onClick={() => onOpenLegal('terms')} className="hover:underline cursor-pointer">Terms</button>
+                  <span>·</span>
+                  <button type="button" onClick={() => onOpenLegal('privacy')} className="hover:underline cursor-pointer">Privacy</button>
+                  <span>·</span>
+                  <button type="button" onClick={() => onOpenLegal('refund')} className="hover:underline cursor-pointer">Refund Policy</button>
+                </span>
+              )}
+            </div>
+            <button onClick={onClose} className="w-full sm:w-auto px-5 py-2 bg-slate-800 hover:bg-slate-700 text-white font-bold rounded-lg border border-slate-700 transition-all cursor-pointer shrink-0">Done</button>
           </div>
         </div>
       </div>

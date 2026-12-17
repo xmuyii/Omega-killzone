@@ -7,7 +7,8 @@ import { createApiApp } from './server/api';
 import { attachMultiplayerWebSocketServer, roomManager } from './server/multiplayer';
 
 const app = createApiApp({
-  listRooms: () => roomManager.listRooms(),
+  listRooms: (filters) => roomManager.listRooms(filters),
+  createRoom: (params) => roomManager.createCustomRoom(params),
 });
 const server = http.createServer(app);
 attachMultiplayerWebSocketServer(server);

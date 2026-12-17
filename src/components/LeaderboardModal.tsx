@@ -122,7 +122,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
 
           <div className="text-[10px] font-mono text-slate-400 flex items-center gap-1.5">
             <ShieldAlert className="w-3 h-3 text-emerald-400" />
-            <span>Verified PIN-protected human operatives only</span>
+            <span>Verified PIN-protected human Warriors only</span>
           </div>
         </div>
 
@@ -162,10 +162,10 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 <UserCheck className="w-6 h-6" />
               </div>
               <div className="text-sm font-bold uppercase tracking-wider text-slate-300">
-                Awaiting Verified Human Operatives
+                Awaiting Verified Human Warriors
               </div>
               <p className="text-xs text-slate-500 max-w-md">
-                Bots are strictly excluded from all tournament boards. Deploy into {selectedGroup === 'sector8' ? 'Sector 8' : 'the arena'} to establish Rank #1!
+                Rival Business Crews are strictly excluded from all tournament boards. Deploy into {selectedGroup === 'sector8' ? 'Sector 8' : 'the arena'} to establish Rank #1!
               </p>
             </div>
           ) : (
@@ -174,7 +174,7 @@ export const LeaderboardModal: React.FC<LeaderboardModalProps> = ({
                 <thead>
                   <tr className="text-[10px] uppercase text-slate-500 border-b border-slate-800 pb-2">
                     <th className="py-2 px-2">RANK</th>
-                    <th className="py-2 px-3">OPERATOR</th>
+                    <th className="py-2 px-3">WARRIOR</th>
                     <th className="py-2 px-3 text-center">KILLS</th>
                     <th className="py-2 px-3 text-center">DEATHS</th>
                     <th className="py-2 px-3 text-center">K/D</th>

@@ -23,7 +23,7 @@ import {
 import { RankInsignia, OduGlyph } from './RankInsignia';
 import { pushClaim } from '../utils/progressionApi';
 import * as juiceAudio from '../game/juiceAudio';
-import { Trophy, Flame, Clock, Gift, Check, ArrowLeft, Swords, Scroll, Crown } from 'lucide-react';
+import { Trophy, Flame, Clock, Gift, Check, ArrowLeft, Swords, Scroll, Crown, Zap } from 'lucide-react';
 
 export function useProgression(): ProgressionState {
   const [p, setP] = useState<ProgressionState>(() => getProgression());
@@ -38,14 +38,15 @@ const fmtCountdown = (ms: number) => {
 };
 
 /** Compact rank + XP card for the home screen. */
-export const RankCard: React.FC<{ onOpenQuests?: () => void }> = ({ onOpenQuests }) => {
+export const RankCard: React.FC<{ onOpenQuests?: () => void; onOpenSkills?: () => void }> = ({ onOpenQuests, onOpenSkills }) => {
   const prog = useProgression();
   const tier = getRankTier(prog.rankTier);
   const next = nextRankTier(prog.rankTier);
   const lp = levelProgress(prog.xp);
   const claimable = countClaimable(prog);
+  const equippedCount = (prog.equippedSkills || []).length;
   return (
-    <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-4 font-mono flex items-center gap-4">
+    <div className="bg-slate-950/70 border border-slate-800 rounded-lg p-4 font-mono flex flex-wrap sm:flex-nowrap items-center gap-4">
       <RankInsignia tier={prog.rankTier} size={64} />
       <div className="flex-1 min-w-0">
         <div className="flex items-baseline justify-between gap-2">
@@ -63,14 +64,28 @@ export const RankCard: React.FC<{ onOpenQuests?: () => void }> = ({ onOpenQuests
           <span>{next ? `${next.name} at LV ${next.minLevel}` : 'Highest rank'}</span>
         </div>
       </div>
-      {onOpenQuests && (
-        <button
-          onClick={onOpenQuests}
-          className="shrink-0 min-h-[40px] px-3 rounded border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-[11px] font-bold uppercase cursor-pointer flex items-center gap-1.5"
-        >
-          <Scroll className="w-3.5 h-3.5" />
-          <span>{claimable > 0 ? `${claimable} READY` : 'ÌṢẸ́'}</span>
-        </button>
+      {(onOpenSkills || onOpenQuests) && (
+        <div className="flex items-center gap-2 shrink-0">
+          {onOpenSkills && (
+            <button
+              onClick={onOpenSkills}
+              className="shrink-0 min-h-[40px] px-3 rounded border border-sky-500/40 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 text-[11px] font-bold uppercase cursor-pointer flex items-center gap-1.5"
+              title="Equip & unlock combat skills"
+            >
+              <Zap className="w-3.5 h-3.5" />
+              <span>SKILLS {equippedCount}/2</span>
+            </button>
+          )}
+          {onOpenQuests && (
+            <button
+              onClick={onOpenQuests}
+              className="shrink-0 min-h-[40px] px-3 rounded border border-amber-500/40 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-[11px] font-bold uppercase cursor-pointer flex items-center gap-1.5"
+            >
+              <Scroll className="w-3.5 h-3.5" />
+              <span>{claimable > 0 ? `${claimable} READY` : 'ÌṢẸ́'}</span>
+            </button>
+          )}
+        </div>
       )}
     </div>
   );
@@ -99,7 +114,7 @@ export const QuestsNavButton: React.FC<{ active: boolean; onClick: () => void }>
 
 type Tab = 'daily' | 'career' | 'pass';
 
-export const ProgressionPanel: React.FC<{ onReturn: () => void }> = ({ onReturn }) => {
+export const ProgressionPanel: React.FC<{ onReturn: () => void; onOpenSkills?: () => void }> = ({ onReturn, onOpenSkills }) => {
   const prog = useProgression();
   const [tab, setTab] = useState<Tab>('daily');
   const [note, setNote] = useState<string | null>(null);
@@ -190,9 +205,19 @@ export const ProgressionPanel: React.FC<{ onReturn: () => void }> = ({ onReturn 
             <h2 className="text-xl sm:text-2xl font-black italic uppercase text-white">{tier.name} <span className="text-slate-500 text-sm not-italic">LV {lp.level}</span></h2>
           </div>
         </div>
-        <button onClick={onReturn} className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs uppercase cursor-pointer flex items-center gap-1.5">
-          <ArrowLeft className="w-3.5 h-3.5" /> RETURN
-        </button>
+        <div className="flex items-center gap-2">
+          {onOpenSkills && (
+            <button
+              onClick={onOpenSkills}
+              className="px-3 py-1.5 rounded bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 text-sky-300 text-xs font-bold uppercase cursor-pointer flex items-center gap-1.5"
+            >
+              <Zap className="w-3.5 h-3.5" /> Combat Skills ({(prog.equippedSkills || []).length}/2)
+            </button>
+          )}
+          <button onClick={onReturn} className="px-3 py-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs uppercase cursor-pointer flex items-center gap-1.5">
+            <ArrowLeft className="w-3.5 h-3.5" /> RETURN
+          </button>
+        </div>
       </div>
 
       {note && <div className="px-3 py-1.5 rounded-lg text-xs font-bold bg-emerald-950/80 border border-emerald-600/50 text-emerald-300">{note}</div>}

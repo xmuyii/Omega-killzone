@@ -5,15 +5,21 @@ import {
   ActiveGrenade,
   Bullet,
   Bush,
+  CaptureZone,
+  CombatSkillId,
+  CompanionUnit,
+  CustomRoomConfig,
   EffectId,
   GameMode,
   GameWorldState,
   HeroId,
   KillEvent,
   MapId,
+  MatchPhase,
   Pickup,
   PlayerState,
   SafeZoneState,
+  SearchDestroyState,
   SoundEcho,
   TeamId,
   Turret,
@@ -22,7 +28,26 @@ import {
 } from '../src/types/game';
 import { HERO_DEFINITIONS, MAP_CONFIG, DEFAULT_PISTOL_STATS } from '../src/game/constants';
 import { generateMap } from '../src/game/mapData';
-import { CUSTOM_WEAPONS, SPECIAL_EFFECTS, TURRET_CONFIG } from '../src/game/loadoutData';
+import { CUSTOM_WEAPONS, SPECIAL_EFFECTS, TURRET_CONFIG, hasSkill } from '../src/game/loadoutData';
+import { pickBusinessNames } from '../src/game/botUtils';
+import {
+  applyCharacterSpawnTraits,
+  areTeammates,
+  createCaptureZones,
+  createSearchDestroyState,
+  createTeamLives,
+  createTeamScores,
+  getNextMapId,
+  getTeamDisplayName,
+  getTeamsForMode,
+  isJakitiHero,
+  isOyekuHero,
+  isSundayHero,
+  isTeamGameMode,
+  stepCaptureZones,
+  stepCompanions,
+  updateJakitiDemonicStates,
+} from '../src/game/modeLogic';
 import { resolveWallCollision, hasLineOfSight, angleDiff } from '../src/game/raycast';
 import { resolveSectorMmoInfo } from '../src/game/sectorData';
 import { selectTacticalSpawn } from '../src/game/spawnUtils';
@@ -42,32 +67,19 @@ import {
   randomBotSkin,
 } from '../src/game/progression';
 
-const WAITING_LIST_DURATION_MS = 60_000; // 1 minute waiting list window
-const MAX_ROOM_PLAYERS = 6;
+const WAITING_LIST_DURATION_MS = 45_000;
+const COUNTDOWN_DURATION_MS = 8_000;
+const BREAK_DURATION_MS = 30_000;
+const DEFAULT_ROOM_PLAYERS = 8; // 4v4 default
+const MAX_ROOM_PLAYERS = 18;
 const TICK_RATE_MS = 40; // 25Hz server-authoritative loop
-
-const AI_BOT_NAMES = [
-  'Viper_99',
-  'GhostSniper',
-  'Kodiak_Ops',
-  'Shadow_X',
-  'ZeroTrace',
-  'DeadShot_Pro',
-  'Havoc_Elite',
-  'CyberWolf',
-  'Talon_Actual',
-  'GrimReaper_7',
-  'SilentEcho',
-  'PulseFire',
-  'Frostbite',
-  'NovaStrike',
-  'IronClad_9',
-  'VoidRunner',
-];
 
 const HERO_POOL: HeroId[] = ['sniper', 'shotgun', 'assault', 'marksman'];
 
-export interface WaitingOperative {
+const VALID_MODES: GameMode[] = ['ffa', 'tdm', 'tdm_warzone', 'br', 'search_and_destroy', 'training'];
+const VALID_MAPS: MapId[] = ['cyber-complex', 'bunker-9', 'neon-slums', 'desert-outpost'];
+
+export interface WaitingWarrior {
   id: string;
   name: string;
   heroId: HeroId;
@@ -77,6 +89,7 @@ export interface WaitingOperative {
   turretCount: number;
   skinId?: string;
   trailId?: string;
+  skills?: CombatSkillId[];
   joinedAt: number;
 }
 
@@ -88,11 +101,14 @@ interface ClientConn {
 
 class SharedMatchRoom {
   public readonly id: string;
+  public roomName: string;
   public gameMode: GameMode;
   public mapId: MapId;
-  public status: 'waiting' | 'playing' | 'ended' = 'waiting';
+  public phase: MatchPhase = 'waiting';
+  public phaseEndsAt: number = 0;
   public waitEndsAt: number;
-  public waitingPlayers: Map<string, WaitingOperative> = new Map();
+  public customConfig: CustomRoomConfig;
+  public waitingPlayers: Map<string, WaitingWarrior> = new Map();
   public sockets: Map<string, WebSocket> = new Map();
 
   // Active simulation state
@@ -104,9 +120,15 @@ class SharedMatchRoom {
   public bullets: Bullet[] = [];
   public turrets: Turret[] = [];
   public grenades: ActiveGrenade[] = [];
+  public companions: CompanionUnit[] = [];
+  public captureZones: CaptureZone[] = [];
+  public searchDestroy?: SearchDestroyState;
   public soundEchoes: SoundEcho[] = [];
   public recentKills: KillEvent[] = [];
-  public teamScores: { alpha: number; bravo: number } = { alpha: 0, bravo: 0 };
+  public teamScores: Record<string, number> = { alpha: 0, bravo: 0 };
+  public teamLives: Record<string, number> = { alpha: 100, bravo: 100 };
+  public dominationTeam: TeamId | null = null;
+  public dominationEndsAt: number = 0;
   public safeZone?: SafeZoneState;
   public matchWinner: string = '';
 
@@ -126,34 +148,85 @@ class SharedMatchRoom {
     attackerId: string;
     detonateAt: number;
   }> = [];
+  private companionHitTrack: Map<string, Set<string>> = new Map();
   private lastWaitBroadcastAt: number = 0;
 
-  constructor(id: string, gameMode: GameMode, mapId: MapId) {
+  constructor(id: string, gameMode: GameMode, mapId: MapId, config?: Partial<CustomRoomConfig>) {
     this.id = id;
     this.gameMode = gameMode;
     this.mapId = mapId;
+    const maxP =
+      typeof config?.maxPlayers === 'number'
+        ? Math.max(2, Math.min(MAX_ROOM_PLAYERS, Math.floor(config.maxPlayers)))
+        : DEFAULT_ROOM_PLAYERS;
+    const botC =
+      typeof config?.botCount === 'number'
+        ? Math.max(0, Math.min(MAX_ROOM_PLAYERS - 1, Math.floor(config.botCount)))
+        : Math.max(0, maxP - 1);
+
+    this.customConfig = {
+      roomName: (config?.roomName || `Arena ${id}`).slice(0, 28),
+      maxPlayers: maxP,
+      botCount: botC,
+      isPrivate: Boolean(config?.isPrivate),
+      inviteCode: config?.inviteCode || id,
+      creatorId: config?.creatorId,
+    };
+    this.roomName = this.customConfig.roomName || `Arena ${id}`;
     this.waitEndsAt = Date.now() + WAITING_LIST_DURATION_MS;
-    this.matchDurationMs =
-      gameMode === 'tdm' ? 180_000 : gameMode === 'br' ? 240_000 : gameMode === 'training' ? 180_000 : 150_000;
+    this.matchDurationMs = SharedMatchRoom.durationForMode(gameMode);
   }
 
-  public addWaitingPlayer(ws: WebSocket, op: WaitingOperative) {
-    if (this.waitingPlayers.size === 0 && this.status === 'waiting') {
+  private static durationForMode(mode: GameMode): number {
+    if (mode === 'tdm' || mode === 'tdm_warzone') return 600_000;
+    if (mode === 'search_and_destroy') return 960_000;
+    if (mode === 'br') return 360_000;
+    return 300_000;
+  }
+
+  public canHotJoin(): boolean {
+    if (this.gameMode === 'br' && (this.phase === 'playing' || this.phase === 'countdown')) {
+      return false; // BR mid-match join strictly locked
+    }
+    return this.getHumanCount() < this.customConfig.maxPlayers;
+  }
+
+  public addWaitingPlayer(ws: WebSocket, op: WaitingWarrior) {
+    if (this.waitingPlayers.size === 0 && this.phase === 'waiting') {
       this.waitEndsAt = Date.now() + WAITING_LIST_DURATION_MS;
+      if (!this.customConfig.creatorId) this.customConfig.creatorId = op.id;
     }
 
-    if (this.gameMode === 'tdm' && !op.team) {
-      const alphaCount = Array.from(this.waitingPlayers.values()).filter((p) => p.team === 'alpha').length;
-      const bravoCount = Array.from(this.waitingPlayers.values()).filter((p) => p.team === 'bravo').length;
-      op.team = alphaCount <= bravoCount ? 'alpha' : 'bravo';
+    const modeTeams = getTeamsForMode(this.gameMode);
+    if (modeTeams.length > 0 && (!op.team || !modeTeams.includes(op.team))) {
+      let minTeam = modeTeams[0];
+      let minCount = Infinity;
+      for (const t of modeTeams) {
+        const c = Array.from(this.waitingPlayers.values()).filter((p) => p.team === t).length;
+        if (c < minCount) {
+          minCount = c;
+          minTeam = t;
+        }
+      }
+      op.team = minTeam;
     }
 
     this.sockets.set(op.id, ws);
     this.waitingPlayers.set(op.id, op);
 
-    if (this.status === 'playing') {
-      // Hot-join into active match at a safe distant / team-opposite spawn
+    if (this.phase === 'playing' || this.phase === 'countdown') {
       this.spawnHumanInActiveMatch(op);
+      this.sendToPlayer(op.id, {
+        type: 'match_started',
+        playerId: op.id,
+        roomId: this.id,
+        mapId: this.mapId,
+        gameMode: this.gameMode,
+        walls: this.walls,
+        bushes: this.bushes,
+        world: this.getWorldState(),
+      });
+    } else if (this.phase === 'break') {
       this.sendToPlayer(op.id, {
         type: 'match_started',
         playerId: op.id,
@@ -175,24 +248,51 @@ class SharedMatchRoom {
     if (heroId && HERO_DEFINITIONS[heroId]) {
       op.heroId = heroId;
     }
-    if (this.gameMode === 'tdm' && (team === 'alpha' || team === 'bravo')) {
+    const modeTeams = getTeamsForMode(this.gameMode);
+    // Team-switching locked during Search & Destroy active match
+    const allowTeamChange =
+      this.gameMode !== 'search_and_destroy' || this.phase === 'waiting';
+    if (allowTeamChange && team && modeTeams.includes(team)) {
       op.team = team;
     }
-    if (this.status === 'waiting') {
+    if (this.phase === 'waiting') {
       this.broadcastWaitingRoom(true);
-    } else if (this.status === 'playing') {
+    } else if (this.phase === 'playing' || this.phase === 'countdown') {
       this.selectHeroInMatch(playerId, op.heroId);
     }
+  }
+
+  public updateCustomConfig(playerId: string, patch: Partial<CustomRoomConfig>) {
+    // Only creator can modify config while creator is still in room
+    if (this.customConfig.creatorId && this.customConfig.creatorId !== playerId) return;
+    if (typeof patch.maxPlayers === 'number') {
+      this.customConfig.maxPlayers = Math.max(2, Math.min(MAX_ROOM_PLAYERS, Math.floor(patch.maxPlayers)));
+    }
+    if (typeof patch.botCount === 'number') {
+      this.customConfig.botCount = Math.max(0, Math.min(MAX_ROOM_PLAYERS - 1, Math.floor(patch.botCount)));
+    }
+    if (typeof patch.isPrivate === 'boolean') {
+      this.customConfig.isPrivate = patch.isPrivate;
+    }
+    if (typeof patch.roomName === 'string' && patch.roomName.trim()) {
+      this.customConfig.roomName = patch.roomName.trim().slice(0, 28);
+      this.roomName = this.customConfig.roomName;
+    }
+    this.broadcastWaitingRoom(true);
   }
 
   public removePlayer(playerId: string) {
     this.sockets.delete(playerId);
     this.waitingPlayers.delete(playerId);
     this.playerInputs.delete(playerId);
+    if (this.customConfig.creatorId === playerId) {
+      // Lock creator controls once original creator departs
+      this.customConfig.creatorId = '__locked__';
+    }
     if (this.players[playerId]) {
       delete this.players[playerId];
     }
-    if (this.status === 'waiting') {
+    if (this.phase === 'waiting') {
       this.broadcastWaitingRoom(true);
     }
   }
@@ -218,7 +318,7 @@ class SharedMatchRoom {
   }
 
   public broadcastWaitingRoom(force: boolean = false) {
-    if (this.status !== 'waiting') return;
+    if (this.phase !== 'waiting') return;
     const now = Date.now();
     if (!force && now - this.lastWaitBroadcastAt < 900) return;
     this.lastWaitBroadcastAt = now;
@@ -227,12 +327,16 @@ class SharedMatchRoom {
     this.broadcast({
       type: 'waiting_room_update',
       roomId: this.id,
+      roomName: this.roomName,
       gameMode: this.gameMode,
       mapId: this.mapId,
-      status: this.status,
+      status: this.phase,
       waitEndsAt: this.waitEndsAt,
       secondsRemaining,
-      maxPlayers: MAX_ROOM_PLAYERS,
+      maxPlayers: this.customConfig.maxPlayers,
+      botCount: this.customConfig.botCount,
+      isPrivate: this.customConfig.isPrivate,
+      creatorId: this.customConfig.creatorId,
       players: Array.from(this.waitingPlayers.values()).map((p) => ({
         id: p.id,
         name: p.name,
@@ -243,21 +347,36 @@ class SharedMatchRoom {
     });
   }
 
-  public startMatchNow() {
-    if (this.status !== 'waiting' || this.waitingPlayers.size === 0) return;
+  public startMatchNow(isRotation: boolean = false) {
+    if (this.waitingPlayers.size === 0) return;
+    if (!isRotation && this.phase !== 'waiting') return;
 
-    this.status = 'playing';
+    const now = Date.now();
+    this.phase = 'countdown';
+    this.phaseEndsAt = now + COUNTDOWN_DURATION_MS;
+    this.matchStartedAt = this.phaseEndsAt;
+    this.matchDurationMs = SharedMatchRoom.durationForMode(this.gameMode);
+
     const map = generateMap(this.mapId);
     this.walls = map.walls;
     this.bushes = map.bushes;
     this.pickups = map.pickups.map((p) => ({ ...p }));
     this.spawnPoints = map.spawnPoints;
-    this.matchStartedAt = Date.now();
     this.matchWinner = '';
-    this.teamScores = { alpha: 0, bravo: 0 };
+    this.teamScores = createTeamScores(this.gameMode);
+    this.teamLives = createTeamLives(this.gameMode);
+    this.dominationTeam = null;
+    this.dominationEndsAt = 0;
     this.bullets = [];
     this.turrets = [];
     this.grenades = [];
+    this.companions = [];
+    this.companionHitTrack.clear();
+    this.captureZones = createCaptureZones(this.gameMode, this.walls);
+    this.searchDestroy =
+      this.gameMode === 'search_and_destroy'
+        ? createSearchDestroyState(this.walls, 1, undefined, this.phaseEndsAt)
+        : undefined;
     this.soundEchoes = [];
     this.recentKills = [];
     this.players = {};
@@ -276,7 +395,7 @@ class SharedMatchRoom {
         shrinkSpeed: 28,
         phase: 1,
         maxPhases: 5,
-        nextShrinkTime: Date.now() + 18000,
+        nextShrinkTime: this.phaseEndsAt + 18000,
         isShrinking: false,
         dps: 15,
       };
@@ -284,20 +403,29 @@ class SharedMatchRoom {
       this.safeZone = undefined;
     }
 
-    // 1. Spawn all human players cleanly separated / opposite sides in TDM
     for (const op of this.waitingPlayers.values()) {
       this.spawnHumanInActiveMatch(op);
     }
 
-    // 2. Backfill empty slots with AI bots up to MAX_ROOM_PLAYERS (balanced teams in TDM)
-    const botsNeeded = Math.max(0, MAX_ROOM_PLAYERS - this.waitingPlayers.size);
-    if (botsNeeded > 0) {
-      this.spawnBots(botsNeeded);
+    const desiredBots = Math.min(
+      this.customConfig.botCount,
+      Math.max(0, this.customConfig.maxPlayers - this.waitingPlayers.size)
+    );
+    if (desiredBots > 0) {
+      this.spawnBots(desiredBots);
     }
 
-    // 3. Notify all joined players that the arena has deployed
     const snapshot = this.getWorldState();
     for (const op of this.waitingPlayers.values()) {
+      if (isRotation) {
+        this.sendToPlayer(op.id, {
+          type: 'map_transition',
+          mapId: this.mapId,
+          gameMode: this.gameMode,
+          walls: this.walls,
+          bushes: this.bushes,
+        });
+      }
       this.sendToPlayer(op.id, {
         type: 'match_started',
         playerId: op.id,
@@ -311,15 +439,27 @@ class SharedMatchRoom {
     }
   }
 
-  private spawnHumanInActiveMatch(op: WaitingOperative) {
+  private spawnHumanInActiveMatch(op: WaitingWarrior) {
     const hero = HERO_DEFINITIONS[op.heroId] || HERO_DEFINITIONS.assault;
     const customWeapon = CUSTOM_WEAPONS[op.weaponId] || null;
     const maxAmmo = customWeapon ? customWeapon.maxAmmo : hero.maxAmmo;
+    const modeTeams = getTeamsForMode(this.gameMode);
     let assignedTeam: TeamId | undefined = undefined;
-    if (this.gameMode === 'tdm') {
-      const alphaCount = Object.values(this.players).filter((p) => p.team === 'alpha').length;
-      const bravoCount = Object.values(this.players).filter((p) => p.team === 'bravo').length;
-      assignedTeam = op.team || (alphaCount <= bravoCount ? 'alpha' : 'bravo');
+    if (modeTeams.length > 0) {
+      if (op.team && modeTeams.includes(op.team)) {
+        assignedTeam = op.team;
+      } else {
+        let minTeam = modeTeams[0];
+        let minCount = Infinity;
+        for (const t of modeTeams) {
+          const c = Object.values(this.players).filter((p) => p.team === t).length;
+          if (c < minCount) {
+            minCount = c;
+            minTeam = t;
+          }
+        }
+        assignedTeam = minTeam;
+      }
     }
 
     const spawn = selectTacticalSpawn({
@@ -328,9 +468,11 @@ class SharedMatchRoom {
       existingPlayers: Object.values(this.players),
       gameMode: this.gameMode,
       team: assignedTeam,
+      captureZones: this.captureZones,
+      searchDestroy: this.searchDestroy,
     });
 
-    this.players[op.id] = {
+    const p: PlayerState = {
       id: op.id,
       name: op.name,
       heroId: hero.id,
@@ -373,25 +515,35 @@ class SharedMatchRoom {
       isUsingPistol: false,
       primaryAmmo: maxAmmo,
       maxPrimaryAmmo: maxAmmo,
+      skills: op.skills ? [...op.skills].slice(0, 2) : [],
     };
+    applyCharacterSpawnTraits(p);
+    this.players[op.id] = p;
   }
 
   private spawnBots(count: number) {
-    const used = new Set(Object.values(this.players).map((p) => p.name.toLowerCase()));
-    const shuffled = [...AI_BOT_NAMES].sort(() => Math.random() - 0.5);
+    const used = new Set(Object.values(this.players).map((p) => p.name));
+    const names = pickBusinessNames(count, used);
+    const modeTeams = getTeamsForMode(this.gameMode);
 
     for (let i = 0; i < count; i++) {
-      const botId = `bot-${i + 1}-${Math.random().toString(36).slice(2, 6)}`;
+      const botId = `crew-${i + 1}-${Math.random().toString(36).slice(2, 6)}`;
       const hId = HERO_POOL[i % HERO_POOL.length];
       const hero = HERO_DEFINITIONS[hId];
-      const candidateName = shuffled.find((n) => !used.has(n.toLowerCase())) || `Operative_${100 + i}`;
-      used.add(candidateName.toLowerCase());
+      const candidateName = names[i] || `Lagos Grill #${i + 1}`;
 
       let botTeam: TeamId | undefined;
-      if (this.gameMode === 'tdm') {
-        const alphaCount = Object.values(this.players).filter((p) => p.team === 'alpha').length;
-        const bravoCount = Object.values(this.players).filter((p) => p.team === 'bravo').length;
-        botTeam = alphaCount <= bravoCount ? 'alpha' : 'bravo';
+      if (modeTeams.length > 0) {
+        let minTeam = modeTeams[0];
+        let minCount = Infinity;
+        for (const t of modeTeams) {
+          const c = Object.values(this.players).filter((p) => p.team === t).length;
+          if (c < minCount) {
+            minCount = c;
+            minTeam = t;
+          }
+        }
+        botTeam = minTeam;
       }
 
       const spawn = selectTacticalSpawn({
@@ -400,10 +552,12 @@ class SharedMatchRoom {
         existingPlayers: Object.values(this.players),
         gameMode: this.gameMode,
         team: botTeam,
+        captureZones: this.captureZones,
+        searchDestroy: this.searchDestroy,
       });
 
       this.botIds.add(botId);
-      this.players[botId] = {
+      const npc: PlayerState = {
         id: botId,
         name: candidateName,
         heroId: hId,
@@ -438,11 +592,13 @@ class SharedMatchRoom {
         skinId: randomBotSkin(hId),
         trailId: 'none',
       };
+      applyCharacterSpawnTraits(npc);
+      this.players[botId] = npc;
     }
   }
 
   public setInput(playerId: string, moveX: number, moveY: number, angle: number, isSprint: boolean) {
-    if (this.status !== 'playing') return;
+    if (this.phase !== 'playing') return;
     this.playerInputs.set(playerId, {
       moveX: Number.isFinite(moveX) ? Math.max(-1, Math.min(1, moveX)) : 0,
       moveY: Number.isFinite(moveY) ? Math.max(-1, Math.min(1, moveY)) : 0,
@@ -451,73 +607,180 @@ class SharedMatchRoom {
     });
   }
 
+  /**
+   * Strict Respawn-Only Loadout Lock:
+   * - While alive in active combat, queue `pendingHeroId` until player respawns.
+   * - While dead (`!isAlive`) or pre-combat, apply immediately.
+   */
   public selectHeroInMatch(playerId: string, heroId: HeroId) {
     const p = this.players[playerId];
     const hero = HERO_DEFINITIONS[heroId];
     if (!p || !hero) return;
+
+    if (p.isAlive && this.phase === 'playing') {
+      p.pendingHeroId = heroId;
+      return;
+    }
+    p.pendingHeroId = undefined;
     p.heroId = heroId;
-    p.maxHp = hero.maxHp;
-    p.hp = Math.min(p.hp > 0 ? p.hp : hero.maxHp, hero.maxHp);
-    p.maxArmor = hero.maxArmor;
-    p.armor = Math.min(p.armor, hero.maxArmor);
-    const customWeapon = p.weaponId && CUSTOM_WEAPONS[p.weaponId] ? CUSTOM_WEAPONS[p.weaponId] : null;
-    p.maxAmmo = customWeapon ? customWeapon.maxAmmo : hero.maxAmmo;
-    p.ammo = p.maxAmmo;
-    p.isUsingPistol = false;
-    p.isReloading = false;
-    p.abilityActive = null;
+    applyCharacterSpawnTraits(p);
+  }
+
+  public equipLoadoutInMatch(playerId: string, weaponId: WeaponId, effectId: EffectId) {
+    const p = this.players[playerId];
+    if (!p) return;
+
+    if (p.isAlive && this.phase === 'playing') {
+      p.pendingWeaponId = weaponId;
+      p.pendingEffectId = effectId;
+      return;
+    }
+    p.pendingWeaponId = undefined;
+    p.pendingEffectId = undefined;
+    p.weaponId = weaponId;
+    p.effectId = effectId;
+    const customWeapon = CUSTOM_WEAPONS[weaponId];
+    if (customWeapon) {
+      p.maxAmmo = customWeapon.maxAmmo;
+      p.ammo = customWeapon.maxAmmo;
+    }
+  }
+
+  public equipSkillsInMatch(playerId: string, skills: CombatSkillId[]) {
+    const p = this.players[playerId];
+    if (!p) return;
+    const next = Array.from(new Set(skills)).slice(0, 2);
+
+    if (p.isAlive && this.phase === 'playing') {
+      p.pendingSkills = next;
+      return;
+    }
+    p.pendingSkills = undefined;
+    p.skills = next;
+    applyCharacterSpawnTraits(p);
   }
 
   public useAbility(playerId: string) {
-    if (this.status !== 'playing') return;
+    if (this.phase !== 'playing') return;
     const p = this.players[playerId];
     if (!p || !p.isAlive) return;
     const now = Date.now();
-    if (now < p.abilityReadyAt) return;
+    if (now < p.abilityReadyAt || (p.paralyzedUntil || 0) > now) return;
 
     const hero = HERO_DEFINITIONS[p.heroId];
-    p.abilityReadyAt = now + hero.abilityCooldown * 1000;
+    const cooldownSec = hero.abilityCooldown * (hasSkill(p.skills, 'alagbede_tech') ? 0.78 : 1);
+    p.abilityReadyAt = now + cooldownSec * 1000;
 
-    if (hero.id === 'titan' || hero.id === 'bastion' || hero.id === 'marksman') {
-      p.abilityActive = { type: 'shield', endsAt: now + hero.abilityDuration * 1000 };
-    } else if (hero.id === 'stalker' || hero.id === 'assault') {
-      p.abilityActive = { type: 'camo', endsAt: now + hero.abilityDuration * 1000 };
-      p.hp = Math.min(p.maxHp, p.hp + 140);
-    } else if (hero.id === 'valkyrie' || hero.id === 'raven' || hero.id === 'mirage' || hero.id === 'sniper') {
+    if (isSundayHero(hero.id)) {
+      if ((p.swordsLeft ?? 0) > 0) {
+        p.swordsLeft = (p.swordsLeft ?? 1) - 1;
+        this.companions.push({
+          id: `sword-${now}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'sword',
+          ownerId: p.id,
+          ownerTeam: p.team,
+          x: p.x + Math.cos(p.angle) * (MAP_CONFIG.playerRadius + 14),
+          y: p.y + Math.sin(p.angle) * (MAP_CONFIG.playerRadius + 14),
+          vx: Math.cos(p.angle) * 690,
+          vy: Math.sin(p.angle) * 690,
+          angle: p.angle,
+          hp: 999,
+          maxHp: 999,
+          createdAt: now,
+          expiresAt: now + 900,
+        });
+      }
+      p.speedMultiplier = 1.25;
+      this.boostExpirations[p.id] = { ...(this.boostExpirations[p.id] || {}), speedEndsAt: now + 3500 };
+    } else if (isJakitiHero(hero.id)) {
+      for (const offset of [-0.14, 0, 0.14]) {
+        const ang = p.angle + offset;
+        this.companions.push({
+          id: `spirit-${now}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'dark_spirit',
+          ownerId: p.id,
+          ownerTeam: p.team,
+          x: p.x + Math.cos(ang) * (MAP_CONFIG.playerRadius + 18),
+          y: p.y + Math.sin(ang) * (MAP_CONFIG.playerRadius + 18),
+          vx: Math.cos(ang) * 320,
+          vy: Math.sin(ang) * 320,
+          angle: ang,
+          hp: 260,
+          maxHp: 260,
+          createdAt: now,
+          expiresAt: now + 2600,
+          bulletResist: 0.75,
+        });
+      }
+    } else if (isOyekuHero(hero.id)) {
+      if ((p.teleportsLeft ?? 0) > 0) {
+        p.teleportsLeft = (p.teleportsLeft ?? 1) - 1;
+        const jumpTarget = resolveWallCollision(
+          p.x + Math.cos(p.angle) * 210,
+          p.y + Math.sin(p.angle) * 210,
+          MAP_CONFIG.playerRadius + 2,
+          this.walls
+        );
+        p.x = jumpTarget.x;
+        p.y = jumpTarget.y;
+      }
+      for (const offset of [-0.45, 0.45]) {
+        const spawnH = resolveWallCollision(
+          p.x + Math.cos(p.angle + offset) * 42,
+          p.y + Math.sin(p.angle + offset) * 42,
+          14,
+          this.walls
+        );
+        this.companions.push({
+          id: `hound-${now}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: 'hound',
+          ownerId: p.id,
+          ownerTeam: p.team,
+          x: spawnH.x,
+          y: spawnH.y,
+          vx: 0,
+          vy: 0,
+          angle: p.angle,
+          hp: 220,
+          maxHp: 220,
+          createdAt: now,
+          expiresAt: now + 18_000,
+          bulletResist: 0.2,
+        });
+      }
       p.abilityActive = { type: 'scan', endsAt: now + hero.abilityDuration * 1000 };
-    } else if (hero.id === 'sparkle' || hero.id === 'shotgun') {
-      const gx = p.x + Math.cos(p.angle) * 220;
-      const gy = p.y + Math.sin(p.angle) * 220;
-      this.pendingExplosions.push({
-        x: gx,
-        y: gy,
-        radius: 150,
-        damage: 340,
-        attackerId: p.id,
-        detonateAt: now + 950,
-      });
+    } else {
+      p.abilityActive = { type: 'shield', endsAt: now + hero.abilityDuration * 1000 };
+      p.speedMultiplier = 1.25;
+      this.boostExpirations[p.id] = {
+        ...(this.boostExpirations[p.id] || {}),
+        speedEndsAt: now + hero.abilityDuration * 1000,
+      };
     }
 
-    this.soundEchoes.push({
-      id: `echo-${Math.random().toString(36).slice(2)}`,
-      x: p.x,
-      y: p.y,
-      type: 'ability',
-      sourcePlayerId: p.id,
-      timestamp: now,
-      radius: 350,
-    });
+    if (!p.silentSteps) {
+      this.soundEchoes.push({
+        id: `echo-${Math.random().toString(36).slice(2)}`,
+        x: p.x,
+        y: p.y,
+        type: 'ability',
+        sourcePlayerId: p.id,
+        timestamp: now,
+        radius: 350,
+      });
+    }
   }
 
   public reload(playerId: string) {
-    if (this.status !== 'playing') return;
+    if (this.phase !== 'playing') return;
     const p = this.players[playerId];
     if (!p || !p.isAlive || p.isReloading) return;
 
     const hero = HERO_DEFINITIONS[p.heroId];
     const customWeapon = p.weaponId && CUSTOM_WEAPONS[p.weaponId] ? CUSTOM_WEAPONS[p.weaponId] : null;
     const maxAmmo = p.isUsingPistol ? DEFAULT_PISTOL_STATS.maxAmmo : customWeapon ? customWeapon.maxAmmo : hero.maxAmmo;
-    const reloadTime = p.isUsingPistol ? DEFAULT_PISTOL_STATS.reloadTime : customWeapon ? customWeapon.reloadTime : hero.reloadTime;
+    const baseReloadTime = p.isUsingPistol ? DEFAULT_PISTOL_STATS.reloadTime : customWeapon ? customWeapon.reloadTime : hero.reloadTime;
+    const reloadTime = baseReloadTime * (hasSkill(p.skills, 'osun_fury') ? 0.82 : 1);
     if (p.ammo >= maxAmmo) return;
 
     p.isReloading = true;
@@ -525,7 +788,7 @@ class SharedMatchRoom {
   }
 
   public deployTurret(playerId: string) {
-    if (this.status !== 'playing') return;
+    if (this.phase !== 'playing') return;
     const p = this.players[playerId];
     if (!p || !p.isAlive || (p.turretInventory || 0) <= 0) return;
 
@@ -549,7 +812,7 @@ class SharedMatchRoom {
   }
 
   public throwGrenade(playerId: string) {
-    if (this.status !== 'playing') return;
+    if (this.phase !== 'playing') return;
     const p = this.players[playerId];
     if (!p || !p.isAlive || (p.grenadeInventory || 0) <= 0) return;
 
@@ -565,30 +828,54 @@ class SharedMatchRoom {
       vy: Math.sin(p.angle) * 540,
       explodesAt: Date.now() + 1150,
       radius: 170,
-      damage: 420,
+      damage: hasSkill(p.skills, 'ogun_ironbreaker') ? 504 : 420,
     });
   }
 
   public tick(now: number, dt: number) {
-    if (this.status === 'waiting') {
+    if (this.phase === 'waiting') {
       if (this.waitingPlayers.size > 0 && now >= this.waitEndsAt) {
-        this.startMatchNow();
+        this.startMatchNow(false);
       } else {
         this.broadcastWaitingRoom(false);
       }
       return;
     }
 
-    if (this.status !== 'playing') return;
+    if (this.phase === 'countdown') {
+      if (now >= this.phaseEndsAt) {
+        this.phase = 'playing';
+      }
+      this.broadcast({ type: 'world_update', world: this.getWorldState() });
+      return;
+    }
 
-    // Apply latest human inputs with smooth acceleration/deceleration
+    if (this.phase === 'break') {
+      if (now >= this.phaseEndsAt && this.waitingPlayers.size > 0) {
+        this.mapId = getNextMapId(this.mapId);
+        this.startMatchNow(true);
+      } else {
+        this.broadcast({ type: 'world_update', world: this.getWorldState() });
+      }
+      return;
+    }
+
+    if (this.phase !== 'playing') return;
+
     const accelBlend = 1 - Math.exp(-18 * dt);
     for (const [id, inp] of this.playerInputs.entries()) {
       const p = this.players[id];
       if (!p || !p.isAlive) continue;
+      if ((p.paralyzedUntil || 0) > now) {
+        p.vx = 0;
+        p.vy = 0;
+        continue;
+      }
       p.angle = inp.angle;
       const hero = HERO_DEFINITIONS[p.heroId];
       let speed = hero.speed * p.speedMultiplier;
+      if (hasSkill(p.skills, 'okunkun_phantom')) speed *= 1.12;
+      if (p.abilityActive?.type === 'shield' && !isOyekuHero(p.heroId)) speed *= 1.18;
       if (inp.isSprint) speed *= 1.15;
       if (p.isShooting) speed *= 0.65;
       const mag = Math.hypot(inp.moveX, inp.moveY);
@@ -630,7 +917,7 @@ class SharedMatchRoom {
       }
 
       if (!p.isAlive) {
-        if (this.gameMode === 'br') {
+        if (this.gameMode === 'br' || this.gameMode === 'search_and_destroy') {
           p.respawnAt = 0;
           continue;
         }
@@ -641,21 +928,15 @@ class SharedMatchRoom {
             existingPlayers: Object.values(this.players).filter((x) => x.id !== p.id),
             gameMode: this.gameMode,
             team: p.team,
+            captureZones: this.captureZones,
+            searchDestroy: this.searchDestroy,
           });
-          const hero = HERO_DEFINITIONS[p.heroId];
-          const customWeapon = p.weaponId && CUSTOM_WEAPONS[p.weaponId] ? CUSTOM_WEAPONS[p.weaponId] : null;
           p.x = spawn.x;
           p.y = spawn.y;
           p.angle = spawn.angle;
-          p.hp = hero.maxHp;
-          p.armor = hero.maxArmor;
-          p.ammo = customWeapon ? customWeapon.maxAmmo : hero.maxAmmo;
-          p.maxAmmo = p.ammo;
-          p.isUsingPistol = false;
           p.isAlive = true;
-          p.isReloading = false;
           p.respawnAt = 0;
-          p.abilityActive = null;
+          applyCharacterSpawnTraits(p);
         }
         continue;
       }
@@ -670,12 +951,15 @@ class SharedMatchRoom {
         p.isReloading = false;
       }
 
-      if (p.vx !== 0 || p.vy !== 0) {
+      if ((p.paralyzedUntil || 0) > now) {
+        p.vx = 0;
+        p.vy = 0;
+      } else if (p.vx !== 0 || p.vy !== 0) {
         const resolved = resolveWallCollision(p.x + p.vx * dt, p.y + p.vy * dt, MAP_CONFIG.playerRadius, this.walls);
         p.x = resolved.x;
         p.y = resolved.y;
 
-        if ((!p.abilityActive || p.abilityActive.type !== 'camo') && Math.random() < 0.08) {
+        if (!p.silentSteps && (!p.abilityActive || p.abilityActive.type !== 'camo') && Math.random() < 0.08) {
           this.soundEchoes.push({
             id: `echo-${Math.random().toString(36).slice(2)}`,
             x: p.x,
@@ -683,12 +967,57 @@ class SharedMatchRoom {
             type: 'footstep',
             sourcePlayerId: p.id,
             timestamp: now,
-            radius: MAP_CONFIG.echoSoundRadius,
+            radius: hasSkill(p.skills, 'okunkun_phantom')
+              ? MAP_CONFIG.echoSoundRadius * 0.55
+              : MAP_CONFIG.echoSoundRadius,
           });
         }
       }
 
       p.isInBush = this.bushes.some((b) => Math.hypot(p.x - b.x, p.y - b.y) <= b.radius);
+    }
+
+    updateJakitiDemonicStates(this.players, this.gameMode, this.walls);
+
+    stepCompanions({
+      companions: this.companions,
+      players: this.players,
+      walls: this.walls,
+      gameMode: this.gameMode,
+      dt,
+      now,
+      hitTrack: this.companionHitTrack,
+      onHitPlayer: (target, dmg, ownerId, paralyzeMs) => {
+        if (paralyzeMs) {
+          target.paralyzedUntil = Math.max(target.paralyzedUntil || 0, now + paralyzeMs);
+        }
+        this.damagePlayer(target, dmg, ownerId);
+      },
+    });
+
+    if (this.gameMode === 'tdm' || this.gameMode === 'tdm_warzone') {
+      const domRes = stepCaptureZones(this.captureZones, this.players, dt, now, {
+        team: this.dominationTeam,
+        endsAt: this.dominationEndsAt,
+      });
+      this.dominationTeam = domRes.dominationTeam;
+      this.dominationEndsAt = domRes.dominationEndsAt;
+      if (domRes.instantWinner) {
+        this.endMatch(getTeamDisplayName(domRes.instantWinner));
+        return;
+      }
+      for (const p of Object.values(this.players)) {
+        if (!p.isAlive || !hasSkill(p.skills, 'ase_capturer')) continue;
+        const inZone = this.captureZones.some((z) => Math.hypot(p.x - z.x, p.y - z.y) <= z.radius);
+        if (inZone && p.hp < p.maxHp) {
+          p.hp = Math.min(p.maxHp, p.hp + 12 * dt);
+        }
+      }
+    }
+
+    if (this.gameMode === 'search_and_destroy' && this.searchDestroy) {
+      this.stepSearchDestroy(now);
+      if (this.phase !== 'playing') return;
     }
 
     this.updateAutoFire(now);
@@ -701,8 +1030,10 @@ class SharedMatchRoom {
     this.soundEchoes = this.soundEchoes.filter((e) => now - e.timestamp < 1800);
 
     if (now >= this.matchStartedAt + this.matchDurationMs) {
-      if (this.gameMode === 'tdm') {
-        this.endMatch(this.teamScores.alpha >= this.teamScores.bravo ? 'Squad Alpha' : 'Squad Bravo');
+      if (isTeamGameMode(this.gameMode)) {
+        const teams = getTeamsForMode(this.gameMode);
+        const topTeam = [...teams].sort((a, b) => (this.teamLives[b] ?? this.teamScores[b] ?? 0) - (this.teamLives[a] ?? this.teamScores[a] ?? 0))[0] || 'alpha';
+        this.endMatch(getTeamDisplayName(topTeam));
       } else {
         const ranked = Object.values(this.players).sort((a, b) => b.score - a.score || b.kills - a.kills);
         this.endMatch(ranked[0]?.name || 'Match Concluded');
@@ -713,11 +1044,91 @@ class SharedMatchRoom {
     this.broadcast({ type: 'world_update', world: this.getWorldState() });
   }
 
+  private stepSearchDestroy(now: number) {
+    const snd = this.searchDestroy;
+    if (!snd) return;
+
+    const aliveAttackers = Object.values(this.players).filter((p) => p.isAlive && p.team === snd.attackingTeam);
+    const aliveDefenders = Object.values(this.players).filter((p) => p.isAlive && p.team === snd.defendingTeam);
+
+    if (!snd.tokenCarrierId && snd.roundPhase === 'active' && snd.tokenX !== undefined && snd.tokenY !== undefined) {
+      for (const att of aliveAttackers) {
+        if (Math.hypot(att.x - snd.tokenX, att.y - snd.tokenY) <= 44) {
+          snd.tokenCarrierId = att.id;
+          break;
+        }
+      }
+    }
+    if (snd.tokenCarrierId && snd.roundPhase === 'active') {
+      const carrier = this.players[snd.tokenCarrierId];
+      if (!carrier || !carrier.isAlive) {
+        snd.tokenX = carrier?.x ?? snd.siteX;
+        snd.tokenY = carrier?.y ?? snd.siteY;
+        snd.tokenCarrierId = null;
+      } else if (Math.hypot(carrier.x - snd.siteX, carrier.y - snd.siteY) <= snd.siteRadius * 0.7) {
+        snd.roundPhase = 'planted';
+        snd.plantedBy = carrier.name;
+        snd.plantEndsAt = now + 22_000;
+      }
+    }
+
+    let roundWinner: TeamId | null = null;
+    if (aliveDefenders.length === 0) roundWinner = snd.attackingTeam;
+    else if (snd.roundPhase === 'planted' && snd.plantEndsAt && now >= snd.plantEndsAt) roundWinner = snd.attackingTeam;
+    else if (snd.roundPhase === 'active' && aliveAttackers.length === 0) roundWinner = snd.defendingTeam;
+    else if (now >= snd.roundEndsAt && snd.roundPhase === 'active') roundWinner = snd.defendingTeam;
+    else if (snd.roundPhase === 'planted') {
+      const defuserNear = aliveDefenders.some((d) => Math.hypot(d.x - snd.siteX, d.y - snd.siteY) < 55);
+      const attackerNear = aliveAttackers.some((a) => Math.hypot(a.x - snd.siteX, a.y - snd.siteY) < 95);
+      if (defuserNear && !attackerNear && snd.plantEndsAt && snd.plantEndsAt - now < 15_000) {
+        roundWinner = snd.defendingTeam;
+      }
+    }
+
+    if (roundWinner) {
+      snd.roundScores[roundWinner] = (snd.roundScores[roundWinner] || 0) + 1;
+      this.teamScores = { ...snd.roundScores };
+
+      const aScore = snd.roundScores.alpha || 0;
+      const bScore = snd.roundScores.bravo || 0;
+      if ((snd.round >= 8 && aScore !== bScore) || snd.round >= 9 || aScore >= 5 || bScore >= 5) {
+        this.endMatch(aScore >= bScore ? 'Squad Alpha' : 'Squad Bravo');
+        return;
+      }
+
+      const nextRound = snd.round + 1;
+      this.searchDestroy = createSearchDestroyState(this.walls, nextRound, snd.roundScores, now);
+      this.bullets = [];
+      this.grenades = [];
+      this.companions = [];
+      for (const p of Object.values(this.players)) {
+        const sp = selectTacticalSpawn({
+          spawnPoints: this.spawnPoints,
+          walls: this.walls,
+          existingPlayers: [],
+          gameMode: this.gameMode,
+          team: p.team,
+          searchDestroy: this.searchDestroy,
+        });
+        p.x = sp.x;
+        p.y = sp.y;
+        p.angle = sp.angle;
+        p.isAlive = true;
+        applyCharacterSpawnTraits(p);
+      }
+    }
+  }
+
   private updateBotAi(now: number) {
     const aliveList = Object.values(this.players).filter((p) => p.isAlive);
     for (const bId of this.botIds) {
       const bot = this.players[bId];
       if (!bot || !bot.isAlive) continue;
+      if ((bot.paralyzedUntil || 0) > now) {
+        bot.vx = 0;
+        bot.vy = 0;
+        continue;
+      }
       const hero = HERO_DEFINITIONS[bot.heroId];
 
       if (this.gameMode === 'br' && this.safeZone) {
@@ -733,11 +1144,11 @@ class SharedMatchRoom {
 
       let nearestTarget: PlayerState | null = null;
       let nearestDist = 99999;
-      const detectRange = Math.min(820, Math.max(580, hero.fireRange * 1.45));
+      const detectRange = Math.min(860, Math.max(580, hero.fireRange * 1.45));
 
       for (const other of aliveList) {
         if (other.id === bot.id) continue;
-        if (this.gameMode === 'tdm' && bot.team && other.team === bot.team) continue;
+        if (areTeammates(this.gameMode, bot, other)) continue;
         const dist = Math.hypot(other.x - bot.x, other.y - bot.y);
         if (dist > detectRange) continue;
         const canSense = dist < 340 || hasLineOfSight(bot.x, bot.y, other.x, other.y, this.walls);
@@ -766,6 +1177,14 @@ class SharedMatchRoom {
         if (now > bot.abilityReadyAt && Math.random() < 0.09) {
           this.useAbility(bot.id);
         }
+      } else if ((this.gameMode === 'tdm' || this.gameMode === 'tdm_warzone') && this.captureZones.length > 0) {
+        const targetZone =
+          this.captureZones.find((z) => z.ownerTeam !== bot.team && z.state !== 'neutral_locked') ||
+          this.captureZones[0];
+        const ang = Math.atan2(targetZone.y - bot.y, targetZone.x - bot.x);
+        bot.angle = ang;
+        bot.vx = Math.cos(ang) * (hero.speed * 0.78);
+        bot.vy = Math.sin(ang) * (hero.speed * 0.78);
       } else if (Math.random() < 0.1 || (bot.vx === 0 && bot.vy === 0)) {
         const targetX = MAP_CONFIG.width / 2 + (Math.random() - 0.5) * 1400;
         const targetY = MAP_CONFIG.height / 2 + (Math.random() - 0.5) * 1400;
@@ -780,17 +1199,22 @@ class SharedMatchRoom {
   private updateAutoFire(now: number) {
     const alivePlayers = Object.values(this.players).filter((p) => p.isAlive);
     for (const shooter of alivePlayers) {
+      if ((shooter.paralyzedUntil || 0) > now) {
+        shooter.isShooting = false;
+        shooter.targetPlayerId = null;
+        continue;
+      }
       const hero = HERO_DEFINITIONS[shooter.heroId];
       const customWeapon = shooter.weaponId && CUSTOM_WEAPONS[shooter.weaponId] ? CUSTOM_WEAPONS[shooter.weaponId] : null;
       const effectiveRange = customWeapon ? customWeapon.fireRange : hero.fireRange;
       const effectiveRate = customWeapon ? customWeapon.fireRate : hero.fireRate;
 
-      let foundTarget: PlayerState | null = null;
+      let foundTarget: { id: string; x: number; y: number } | null = null;
       let closestTargetDist = effectiveRange;
 
       for (const target of alivePlayers) {
         if (target.id === shooter.id) continue;
-        if (this.gameMode === 'tdm' && shooter.team && target.team === shooter.team) continue;
+        if (areTeammates(this.gameMode, shooter, target)) continue;
 
         const dx = target.x - shooter.x;
         const dy = target.y - shooter.y;
@@ -807,6 +1231,27 @@ class SharedMatchRoom {
         if (dist < closestTargetDist) {
           closestTargetDist = dist;
           foundTarget = target;
+        }
+      }
+
+      for (const comp of this.companions) {
+        if ((comp.kind !== 'hound' && comp.kind !== 'dark_spirit') || comp.hp <= 0) continue;
+        if (comp.ownerId === shooter.id) continue;
+        if (areTeammates(this.gameMode, shooter, { team: comp.ownerTeam })) continue;
+
+        const dx = comp.x - shooter.x;
+        const dy = comp.y - shooter.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > effectiveRange) continue;
+
+        const diff = Math.abs(angleDiff(Math.atan2(dy, dx), shooter.angle));
+        if (diff > hero.fireAngle / 2) continue;
+
+        if (!hasLineOfSight(shooter.x, shooter.y, comp.x, comp.y, this.walls)) continue;
+
+        if (dist < closestTargetDist) {
+          closestTargetDist = dist;
+          foundTarget = comp;
         }
       }
 
@@ -838,7 +1283,7 @@ class SharedMatchRoom {
     }
   }
 
-  private fireWeapon(shooter: PlayerState, target: PlayerState, now: number) {
+  private fireWeapon(shooter: PlayerState, target: { x: number; y: number }, now: number) {
     const hero = HERO_DEFINITIONS[shooter.heroId];
     const weapon = shooter.weaponId && CUSTOM_WEAPONS[shooter.weaponId] ? CUSTOM_WEAPONS[shooter.weaponId] : null;
     const effect = shooter.effectId && SPECIAL_EFFECTS[shooter.effectId] ? SPECIAL_EFFECTS[shooter.effectId] : null;
@@ -865,6 +1310,7 @@ class SharedMatchRoom {
     const baseDamage = isPistol ? DEFAULT_PISTOL_STATS.bulletDamage : weapon ? weapon.damage : hero.bulletDamage;
     const bulletColor = isPistol ? DEFAULT_PISTOL_STATS.color : effect ? effect.color : weapon ? weapon.color : hero.color;
     const maxDist = (isPistol ? DEFAULT_PISTOL_STATS.fireRange : weapon ? weapon.fireRange : hero.fireRange) * 1.05;
+    const activeWeaponId = isPistol ? undefined : (weapon?.id || shooter.weaponId || 'standard');
 
     for (let i = 0; i < pellets; i++) {
       const bAngle = baseAngle + (Math.random() - 0.5) * spreadAngle * 2;
@@ -882,6 +1328,7 @@ class SharedMatchRoom {
         color: bulletColor,
         effectColor: effect?.glowColor || effect?.color,
         isExplosive: hero.id === 'firefly',
+        weaponId: activeWeaponId,
       });
     }
 
@@ -911,17 +1358,32 @@ class SharedMatchRoom {
       const tWall = firstWallHit(px, py, b.x, b.y, this.walls);
       let hitT = Number.POSITIVE_INFINITY;
       let hitTurretIdx = -1;
+      let hitCompIdx = -1;
       let hitPlayer: PlayerState | null = null;
       let lateral = 0;
+
+      for (let cIdx = this.companions.length - 1; cIdx >= 0; cIdx--) {
+        const comp = this.companions[cIdx];
+        if (comp.kind === 'sword' || comp.ownerId === b.shooterId) continue;
+        if (areTeammates(this.gameMode, shooter, { team: comp.ownerTeam })) continue;
+        const c = closestApproach(px, py, b.x, b.y, comp.x, comp.y);
+        if (c.dist <= 24 && c.t < hitT) {
+          hitT = c.t;
+          hitCompIdx = cIdx;
+          hitTurretIdx = -1;
+          hitPlayer = null;
+        }
+      }
 
       for (let tIdx = this.turrets.length - 1; tIdx >= 0; tIdx--) {
         const t = this.turrets[tIdx];
         if (t.ownerId === b.shooterId) continue;
-        if (this.gameMode === 'tdm' && shooter?.team && t.team === shooter.team) continue;
+        if (areTeammates(this.gameMode, shooter, t)) continue;
         const c = closestApproach(px, py, b.x, b.y, t.x, t.y);
         if (c.dist <= 26 && c.t < hitT) {
           hitT = c.t;
           hitTurretIdx = tIdx;
+          hitCompIdx = -1;
           hitPlayer = null;
         }
       }
@@ -929,11 +1391,12 @@ class SharedMatchRoom {
       for (const pId in this.players) {
         const p = this.players[pId];
         if (!p.isAlive || p.id === b.shooterId) continue;
-        if (this.gameMode === 'tdm' && shooter?.team && p.team === shooter.team) continue;
+        if (areTeammates(this.gameMode, shooter, p)) continue;
         const c = closestApproach(px, py, b.x, b.y, p.x, p.y);
         if (c.dist <= MAP_CONFIG.playerRadius + 4 && c.t < hitT) {
           hitT = c.t;
           hitTurretIdx = -1;
+          hitCompIdx = -1;
           hitPlayer = p;
           lateral = c.dist;
         }
@@ -949,9 +1412,40 @@ class SharedMatchRoom {
         b.y = py + stepY * hitT;
       }
 
+      if (hitCompIdx >= 0) {
+        const comp = this.companions[hitCompIdx];
+        const resist = comp.bulletResist || 0;
+        const weaponDef = b.weaponId && CUSTOM_WEAPONS[b.weaponId] ? CUSTOM_WEAPONS[b.weaponId] : null;
+        const weaponMult = comp.kind === 'hound' ? (weaponDef?.antiArmorMult ?? 1) : 1;
+        const skillMult = hasSkill(shooter?.skills, 'ogun_ironbreaker') ? 1.65 : 1;
+        const dmg = Math.max(4, Math.round(b.damage * (1 - resist) * weaponMult * skillMult));
+        comp.hp -= dmg;
+        const destroyed = comp.hp <= 0;
+        this.broadcast({
+          type: 'damage_fx',
+          victimId: comp.id,
+          attackerId: b.shooterId,
+          shooterId: b.shooterId,
+          x: comp.x,
+          y: comp.y,
+          damage: dmg,
+          isArmor: comp.kind === 'hound',
+          isKill: destroyed,
+          weaponId: b.weaponId,
+        });
+        if (destroyed) {
+          if (shooter) shooter.score += 25;
+          this.broadcast({ type: 'explosion_fx', x: comp.x, y: comp.y });
+          this.companions.splice(hitCompIdx, 1);
+        }
+        this.bullets.splice(i, 1);
+        continue;
+      }
+
       if (hitTurretIdx >= 0) {
         const t = this.turrets[hitTurretIdx];
-        t.hp -= b.damage;
+        const turretSkillMult = hasSkill(shooter?.skills, 'ogun_ironbreaker') ? 1.65 : 1;
+        t.hp -= b.damage * turretSkillMult;
         if (t.hp <= 0) {
           this.detonateExplosion(t.x, t.y, 70, 50, b.shooterId);
           this.turrets.splice(hitTurretIdx, 1);
@@ -999,9 +1493,19 @@ class SharedMatchRoom {
     for (const pId in this.players) {
       const p = this.players[pId];
       if (!p.isAlive || p.id === attackerId) continue;
-      if (this.gameMode === 'tdm' && attacker?.team && p.team === attacker.team) continue;
+      if (areTeammates(this.gameMode, attacker, p)) continue;
       const dist = Math.hypot(p.x - x, p.y - y);
       if (dist <= radius) this.damagePlayer(p, damage * (1 - (dist / radius) * 0.4), attackerId);
+    }
+
+    for (let cIdx = this.companions.length - 1; cIdx >= 0; cIdx--) {
+      const comp = this.companions[cIdx];
+      if (comp.kind === 'sword' || areTeammates(this.gameMode, attacker, { team: comp.ownerTeam })) continue;
+      const dist = Math.hypot(comp.x - x, comp.y - y);
+      if (dist <= radius) {
+        comp.hp -= damage * 1.35 * (1 - (dist / radius) * 0.3);
+        if (comp.hp <= 0) this.companions.splice(cIdx, 1);
+      }
     }
   }
 
@@ -1013,10 +1517,10 @@ class SharedMatchRoom {
   ) {
     if (!victim.isAlive || victim.id === attackerId) return;
     const attacker = this.players[attackerId];
-    if (this.gameMode === 'tdm' && attacker?.team && victim.team === attacker.team) return;
+    if (areTeammates(this.gameMode, attacker, victim)) return;
 
     const hadArmor = victim.armor > 0;
-    let damage = Math.round(rawDamage);
+    let damage = Math.round(rawDamage * (victim.isDemonic ? 0.75 : 1));
     let absorbed = 0;
     if (victim.armor > 0) {
       absorbed = Math.min(victim.armor, Math.round(damage * 0.6));
@@ -1059,11 +1563,17 @@ class SharedMatchRoom {
     victim.isShooting = false;
     victim.targetPlayerId = null;
 
-    if (this.gameMode === 'br') {
+    if (this.gameMode === 'br' || this.gameMode === 'search_and_destroy') {
       victim.respawnAt = 0;
-      victim.brPlacement = Object.values(this.players).filter((p) => p.isAlive).length + 1;
+      if (this.gameMode === 'br') {
+        victim.brPlacement = Object.values(this.players).filter((p) => p.isAlive).length + 1;
+      }
     } else {
       victim.respawnAt = now + 3500;
+    }
+
+    if ((this.gameMode === 'tdm' || this.gameMode === 'tdm_warzone') && victim.team) {
+      this.teamLives[victim.team] = Math.max(0, (this.teamLives[victim.team] ?? 100) - 1);
     }
 
     const result = this.scoring.resolveElimination(victim, attacker, this.players, {
@@ -1075,8 +1585,15 @@ class SharedMatchRoom {
     if (attacker) {
       attacker.killStreak = result.meta.killStreak;
       attacker.multiKillCount = result.meta.multiKill;
-      if (this.gameMode === 'tdm' && attacker.team) {
-        this.teamScores[attacker.team] = (this.teamScores[attacker.team] || 0) + 10;
+      if ((this.gameMode === 'tdm' || this.gameMode === 'tdm_warzone') && attacker.team) {
+        this.teamScores[attacker.team] = (this.teamScores[attacker.team] || 0) + 1;
+      }
+      if (attacker.isAlive && hasSkill(attacker.skills, 'osun_fury')) {
+        attacker.speedMultiplier = Math.max(attacker.speedMultiplier, 1.15);
+        this.boostExpirations[attacker.id] = {
+          ...(this.boostExpirations[attacker.id] || {}),
+          speedEndsAt: Math.max(this.boostExpirations[attacker.id]?.speedEndsAt || 0, now + 3000),
+        };
       }
     }
 
@@ -1085,12 +1602,8 @@ class SharedMatchRoom {
 
     for (const a of result.assists) {
       const assister = this.players[a.assisterId];
-      if (assister) {
-        assister.assists = (assister.assists || 0) + 1;
-      }
-      if (this.gameMode === 'tdm' && a.assisterTeam) {
-        this.teamScores[a.assisterTeam] = (this.teamScores[a.assisterTeam] || 0) + 5;
-      }
+      if (assister) assister.assists = (assister.assists || 0) + 1;
+      this.callbacksPlaceholder?.();
       this.broadcast({ type: 'assist', assist: a });
     }
     for (const s of result.streaks) {
@@ -1127,9 +1640,13 @@ class SharedMatchRoom {
     if (this.recentKills.length > 8) this.recentKills.pop();
     this.broadcast({ type: 'kill', kill: killEvent });
 
-    if (this.gameMode === 'tdm') {
-      if (this.teamScores.alpha >= 100) this.endMatch('Squad Alpha');
-      else if (this.teamScores.bravo >= 100) this.endMatch('Squad Bravo');
+    if (this.gameMode === 'tdm' || this.gameMode === 'tdm_warzone') {
+      const teams = getTeamsForMode(this.gameMode);
+      const aliveTeams = teams.filter((t) => (this.teamLives[t] ?? 0) > 0);
+      if (aliveTeams.length <= 1) {
+        const winTeam = aliveTeams[0] || [...teams].sort((a, b) => (this.teamScores[b] || 0) - (this.teamScores[a] || 0))[0];
+        this.endMatch(getTeamDisplayName(winTeam));
+      }
     } else if (this.gameMode === 'br') {
       const aliveHumans = Object.values(this.players).filter((p) => p.isAlive && !p.isBot);
       const aliveAll = Object.values(this.players).filter((p) => p.isAlive);
@@ -1144,6 +1661,8 @@ class SharedMatchRoom {
     }
   }
 
+  private callbacksPlaceholder?: () => void;
+
   private updateTurrets(dt: number, now: number) {
     const alivePlayers = Object.values(this.players).filter((p) => p.isAlive);
     for (let i = this.turrets.length - 1; i >= 0; i--) {
@@ -1152,15 +1671,25 @@ class SharedMatchRoom {
         this.turrets.splice(i, 1);
         continue;
       }
-      let nearestTarget: PlayerState | null = null;
+      let nearestTarget: { id: string; x: number; y: number } | null = null;
       let nearestDist = TURRET_CONFIG.range;
       for (const p of alivePlayers) {
         if (p.id === turret.ownerId) continue;
-        if (this.gameMode === 'tdm' && turret.team && p.team === turret.team) continue;
+        if (areTeammates(this.gameMode, turret, p)) continue;
         const dist = Math.hypot(p.x - turret.x, p.y - turret.y);
         if (dist <= TURRET_CONFIG.range && hasLineOfSight(turret.x, turret.y, p.x, p.y, this.walls) && dist < nearestDist) {
           nearestDist = dist;
           nearestTarget = p;
+        }
+      }
+      for (const comp of this.companions) {
+        if ((comp.kind !== 'hound' && comp.kind !== 'dark_spirit') || comp.hp <= 0) continue;
+        if (comp.ownerId === turret.ownerId) continue;
+        if (areTeammates(this.gameMode, turret, { team: comp.ownerTeam })) continue;
+        const dist = Math.hypot(comp.x - turret.x, comp.y - turret.y);
+        if (dist <= TURRET_CONFIG.range && hasLineOfSight(turret.x, turret.y, comp.x, comp.y, this.walls) && dist < nearestDist) {
+          nearestDist = dist;
+          nearestTarget = comp;
         }
       }
       if (nearestTarget) {
@@ -1243,11 +1772,12 @@ class SharedMatchRoom {
         const hero = HERO_DEFINITIONS[player.heroId];
         const customWeapon = player.weaponId && CUSTOM_WEAPONS[player.weaponId] ? CUSTOM_WEAPONS[player.weaponId] : null;
         let picked = false;
+        const healBoost = hasSkill(player.skills, 'isegun_vanguard') ? 1.25 : 1;
         if (p.type === 'health' && player.hp < player.maxHp) {
-          player.hp = Math.min(player.maxHp, player.hp + p.amount);
+          player.hp = Math.min(player.maxHp, player.hp + Math.round(p.amount * healBoost));
           picked = true;
         } else if (p.type === 'armor' && player.armor < player.maxArmor) {
-          player.armor = Math.min(player.maxArmor, player.armor + p.amount);
+          player.armor = Math.min(player.maxArmor, player.armor + Math.round(p.amount * healBoost));
           picked = true;
         } else if (p.type === 'ammo') {
           player.isUsingPistol = false;
@@ -1279,15 +1809,17 @@ class SharedMatchRoom {
   }
 
   public endMatch(winnerName: string) {
-    if (this.status === 'ended') return;
-    this.status = 'ended';
+    if (this.phase === 'break' || this.phase === 'ended') return;
+    const now = Date.now();
+    this.phase = 'break';
+    this.phaseEndsAt = now + BREAK_DURATION_MS;
     this.matchWinner = winnerName;
-    const durationSeconds = Math.max(1, Math.round((Date.now() - this.matchStartedAt) / 1000));
+    const durationSeconds = Math.max(1, Math.round((now - this.matchStartedAt) / 1000));
 
     for (const [playerId] of this.sockets.entries()) {
       const p = this.players[playerId];
       const isVictory = p
-        ? (this.gameMode === 'tdm' && p.team && winnerName.toLowerCase().includes(p.team)) ||
+        ? (isTeamGameMode(this.gameMode) && p.team && winnerName.toLowerCase().includes(p.team)) ||
           winnerName === p.name ||
           (this.gameMode === 'br' && p.brPlacement === 1)
         : false;
@@ -1308,6 +1840,9 @@ class SharedMatchRoom {
 
       this.sendToPlayer(playerId, {
         type: 'match_ended',
+        winner: winnerName,
+        teamScores: isTeamGameMode(this.gameMode) ? { ...this.teamScores } : undefined,
+        coinsAwarded,
         summary: {
           winner: winnerName,
           isVictory: Boolean(isVictory),
@@ -1319,7 +1854,7 @@ class SharedMatchRoom {
           assists,
           placement: p?.brPlacement,
           coinsAwarded,
-          teamScores: this.gameMode === 'tdm' ? { ...this.teamScores } : undefined,
+          teamScores: isTeamGameMode(this.gameMode) ? { ...this.teamScores } : undefined,
           durationSeconds,
           xpGained: xp.total,
           xpBreakdown: xp.lines,
@@ -1333,28 +1868,40 @@ class SharedMatchRoom {
 
   public getWorldState(): GameWorldState {
     const now = Date.now();
-    const remainingSec = Math.max(0, Math.floor((this.matchStartedAt + this.matchDurationMs - now) / 1000));
+    const remainingSec =
+      this.phase === 'countdown' || this.phase === 'break'
+        ? Math.max(0, Math.ceil((this.phaseEndsAt - now) / 1000))
+        : Math.max(0, Math.floor((this.matchStartedAt + this.matchDurationMs - now) / 1000));
     return {
       players: this.players,
       bullets: this.bullets,
       turrets: this.turrets,
       grenades: this.grenades,
+      companions: this.companions,
+      captureZones: this.captureZones,
+      searchDestroy: this.searchDestroy,
       soundEchoes: this.soundEchoes,
       pickups: this.pickups.filter((p) => !p.respawnTime || now >= p.respawnTime),
       recentKills: this.recentKills,
       serverTime: now,
       gameMode: this.gameMode,
       mapId: this.mapId,
+      phase: this.phase,
+      phaseEndsAt: this.phaseEndsAt,
       teamScores: this.teamScores,
+      teamLives: this.teamLives,
+      dominationTeam: this.dominationTeam,
+      dominationEndsAt: this.dominationEndsAt,
       enableBots: this.botIds.size > 0,
       safeZone: this.safeZone,
       matchEndsAt: this.matchStartedAt + this.matchDurationMs,
       matchTimeRemaining: remainingSec,
-      isMatchEnded: this.status === 'ended',
+      isMatchEnded: this.phase === 'break' || this.phase === 'ended',
       matchWinner: this.matchWinner,
       spectatorCount: 0,
-      maxServerCapacity: MAX_ROOM_PLAYERS,
+      maxServerCapacity: this.customConfig.maxPlayers,
       connectedPlayersCount: this.sockets.size,
+      customConfig: this.customConfig,
       sectorMmoInfo: this.id.toLowerCase().includes('sector') ? resolveSectorMmoInfo(this.id) : undefined,
     };
   }
@@ -1382,22 +1929,60 @@ class MultiplayerRoomManager {
     }, TICK_RATE_MS);
   }
 
-  public listRooms() {
-    return Array.from(this.rooms.values()).map((r) => ({
-      id: r.id,
-      gameMode: r.gameMode,
-      mapId: r.mapId,
-      status: r.status,
-      playerCount: r.getHumanCount(),
-      maxPlayers: MAX_ROOM_PLAYERS,
-      secondsRemaining: r.status === 'waiting' ? Math.max(0, Math.ceil((r.waitEndsAt - Date.now()) / 1000)) : 0,
-    }));
+  public createCustomRoom(params: {
+    roomName?: string;
+    gameMode?: GameMode;
+    mapId?: MapId;
+    maxPlayers?: number;
+    botCount?: number;
+    isPrivate?: boolean;
+    creatorId?: string;
+  }) {
+    const mode: GameMode = VALID_MODES.includes(params.gameMode as GameMode) ? (params.gameMode as GameMode) : 'ffa';
+    const mapId: MapId = VALID_MAPS.includes(params.mapId as MapId) ? (params.mapId as MapId) : 'cyber-complex';
+    const roomId = `KZ-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const room = new SharedMatchRoom(roomId, mode, mapId, {
+      roomName: params.roomName,
+      maxPlayers: params.maxPlayers ?? DEFAULT_ROOM_PLAYERS,
+      botCount: params.botCount,
+      isPrivate: params.isPrivate,
+      inviteCode: roomId,
+      creatorId: params.creatorId,
+    });
+    this.rooms.set(roomId, room);
+    return room;
+  }
+
+  public listRooms(filters?: { mode?: string; openOnly?: boolean; phase?: string; includePrivate?: boolean }) {
+    return Array.from(this.rooms.values())
+      .filter((r) => {
+        if (!filters?.includePrivate && r.customConfig.isPrivate) return false;
+        if (filters?.mode && filters.mode !== 'all' && r.gameMode !== filters.mode) return false;
+        if (filters?.openOnly && !r.canHotJoin()) return false;
+        if (filters?.phase && filters.phase !== 'all' && r.phase !== filters.phase) return false;
+        return true;
+      })
+      .map((r) => ({
+        id: r.id,
+        name: r.roomName,
+        mode: r.gameMode,
+        gameMode: r.gameMode,
+        mapId: r.mapId,
+        phase: r.phase,
+        status: r.phase === 'playing' || r.phase === 'countdown' ? 'in_progress' : r.phase === 'break' ? 'break' : 'waiting',
+        playerCount: r.getHumanCount(),
+        maxPlayers: r.customConfig.maxPlayers,
+        botCount: r.customConfig.botCount,
+        isPrivate: r.customConfig.isPrivate,
+        creatorId: r.customConfig.creatorId,
+        secondsRemaining: r.phase === 'waiting' ? Math.max(0, Math.ceil((r.waitEndsAt - Date.now()) / 1000)) : 0,
+      }));
   }
 
   public handleConnection(ws: WebSocket) {
     const conn: ClientConn = {
       ws,
-      playerId: `op-${crypto.randomBytes(4).toString('hex')}`,
+      playerId: `wr-${crypto.randomBytes(4).toString('hex')}`,
       roomId: null,
     };
     this.conns.set(ws, conn);
@@ -1428,15 +2013,13 @@ class MultiplayerRoomManager {
       return;
     }
 
-    if (msg.type === 'join_queue') {
+    if (msg.type === 'join_queue' || msg.type === 'join') {
       if (conn.roomId) {
         this.rooms.get(conn.roomId)?.removePlayer(conn.playerId);
       }
 
-      const mode: GameMode = ['ffa', 'tdm', 'br', 'training'].includes(msg.gameMode) ? msg.gameMode : 'ffa';
-      const mapId: MapId = ['cyber-complex', 'bunker-9', 'neon-slums', 'desert-outpost'].includes(msg.mapId)
-        ? msg.mapId
-        : 'cyber-complex';
+      const mode: GameMode = VALID_MODES.includes(msg.gameMode) ? msg.gameMode : 'ffa';
+      const mapId: MapId = VALID_MAPS.includes(msg.mapId) ? msg.mapId : 'cyber-complex';
       const requestedCode =
         typeof msg.roomId === 'string'
           ? msg.roomId.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 20)
@@ -1445,39 +2028,54 @@ class MultiplayerRoomManager {
       let targetRoom: SharedMatchRoom | undefined;
       if (requestedCode) {
         targetRoom = this.rooms.get(requestedCode);
-        if (!targetRoom || targetRoom.status === 'ended') {
-          targetRoom = new SharedMatchRoom(requestedCode, mode, mapId);
+        if (targetRoom && !targetRoom.canHotJoin()) {
+          // Spill over to next fresh room on next map if locked or full
+          const nextMap = getNextMapId(targetRoom.mapId);
+          const spillId = `KZ-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+          targetRoom = new SharedMatchRoom(spillId, targetRoom.gameMode, nextMap, {
+            ...msg.customConfig,
+            creatorId: conn.playerId,
+          });
+          this.rooms.set(spillId, targetRoom);
+        } else if (!targetRoom || targetRoom.phase === 'ended') {
+          targetRoom = new SharedMatchRoom(requestedCode, mode, mapId, {
+            ...msg.customConfig,
+            creatorId: conn.playerId,
+          });
           this.rooms.set(requestedCode, targetRoom);
         }
       } else {
-        // Auto-match into any waiting room with matching mode + map and open seats
         for (const r of this.rooms.values()) {
-          if (r.status === 'waiting' && r.gameMode === mode && r.mapId === mapId && r.getHumanCount() < MAX_ROOM_PLAYERS) {
+          if (!r.customConfig.isPrivate && r.gameMode === mode && r.canHotJoin()) {
             targetRoom = r;
             break;
           }
         }
         if (!targetRoom) {
           const genId = `KZ-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-          targetRoom = new SharedMatchRoom(genId, mode, mapId);
+          targetRoom = new SharedMatchRoom(genId, mode, mapId, {
+            ...msg.customConfig,
+            creatorId: conn.playerId,
+          });
           this.rooms.set(genId, targetRoom);
         }
       }
 
       conn.roomId = targetRoom.id;
-      const cleanName = (typeof msg.name === 'string' ? msg.name : 'OPERATIVE').trim().slice(0, 16) || 'OPERATIVE';
+      const cleanName = (typeof msg.name === 'string' ? msg.name : 'WARRIOR').trim().slice(0, 16) || 'WARRIOR';
       const heroId: HeroId = HERO_DEFINITIONS[msg.heroId as HeroId] ? (msg.heroId as HeroId) : 'assault';
 
       targetRoom.addWaitingPlayer(conn.ws, {
         id: conn.playerId,
         name: cleanName,
         heroId,
-        team: msg.team === 'alpha' || msg.team === 'bravo' ? msg.team : undefined,
+        team: msg.team,
         weaponId: (msg.weaponId as WeaponId) || 'standard',
         effectId: (msg.effectId as EffectId) || 'neon_cyan',
         turretCount: typeof msg.turretCount === 'number' ? Math.max(0, Math.min(3, msg.turretCount)) : 1,
         skinId: typeof msg.skinId === 'string' ? msg.skinId : undefined,
         trailId: typeof msg.trailId === 'string' ? msg.trailId : undefined,
+        skills: Array.isArray(msg.skills) ? msg.skills.slice(0, 2) : [],
         joinedAt: Date.now(),
       });
       return;
@@ -1490,14 +2088,23 @@ class MultiplayerRoomManager {
       case 'update_lobby_prefs':
         room.updateWaitingPreferences(conn.playerId, msg.heroId, msg.team);
         break;
+      case 'update_room_config':
+        if (msg.customConfig) room.updateCustomConfig(conn.playerId, msg.customConfig);
+        break;
       case 'start_match_now':
-        room.startMatchNow();
+        room.startMatchNow(false);
         break;
       case 'input':
         room.setInput(conn.playerId, msg.moveX, msg.moveY, msg.angle, msg.isSprint);
         break;
       case 'select_hero':
         room.selectHeroInMatch(conn.playerId, msg.heroId);
+        break;
+      case 'equip_loadout':
+        room.equipLoadoutInMatch(conn.playerId, msg.weaponId, msg.effectId);
+        break;
+      case 'equip_skills':
+        room.equipSkillsInMatch(conn.playerId, Array.isArray(msg.skills) ? msg.skills : []);
         break;
       case 'use_ability':
         room.useAbility(conn.playerId);
@@ -1526,6 +2133,6 @@ export function attachMultiplayerWebSocketServer(server: http.Server): WebSocket
   wss.on('connection', (ws) => {
     roomManager.handleConnection(ws);
   });
-  console.log('[Multiplayer] WebSocket arena server attached on /ws (60s waiting room + bot backfill)');
+  console.log('[Multiplayer] WebSocket arena server attached on /ws (5 modes, custom 2-18 player rooms, 30s rotation)');
   return wss;
 }

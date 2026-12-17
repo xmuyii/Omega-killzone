@@ -13,6 +13,7 @@ import {
   EffectId,
   StreakEvent,
   LeaderboardData,
+  CombatSkillId,
 } from './types/game';
 import { HERO_DEFINITIONS } from './game/constants';
 import { CanvasRenderer } from './game/canvasRenderer';
@@ -27,6 +28,7 @@ import { KillScreenModal } from './components/KillScreenModal';
 import { KillBanner } from './components/KillBanner';
 import { KillstreakAnnouncer } from './components/KillstreakAnnouncer';
 import { ShopModal } from './components/ShopModal';
+import { SkillsModal } from './components/SkillsModal';
 import { MatchEndVoteModal } from './components/MatchEndVoteModal';
 import { ScoreboardModal } from './components/ScoreboardModal';
 import { MilitaryMainMenu, MenuView } from './components/MilitaryMainMenu';
@@ -38,9 +40,8 @@ import { ControlCalibrationPanel } from './components/ControlCalibrationPanel';
 import { MatchLobbyModal, MultiplayerMatchStartPayload } from './components/MatchLobbyModal';
 import { ControlsConfig, getControlsConfig, saveControlsConfig } from './game/controlsConfig';
 import { isBotPlayer } from './game/botUtils';
+import { areTeammates, isTeamGameMode } from './game/modeLogic';
 import { OrientationGuard } from './components/OrientationGuard';
-import { LegalModal } from './components/LegalModal';
-import { LegalDocTab, LEGAL_DOCUMENTS } from './config/legal';
 import { requestLandscapeMode } from './utils/orientation';
 import { X } from 'lucide-react';
 import {
@@ -58,6 +59,7 @@ import {
   saveEquippedLoadout,
   CUSTOM_WEAPONS,
   getProgression,
+  subscribeProgression,
 } from './game/loadoutData';
 import {
   setProgressionAuthToken,
@@ -65,6 +67,20 @@ import {
   applySubmitResponse,
 } from './utils/progressionApi';
 import * as juiceAudio from './game/juiceAudio';
+import { BugReportModal } from './components/BugReportModal';
+import { LegalModal, LegalTab } from './components/LegalModal';
+import { setMonitoringMatchContext } from './utils/monitoring';
+
+function detectInitialLegalTab(): LegalTab | null {
+  if (typeof window === 'undefined') return null;
+  const path = window.location.pathname.toLowerCase();
+  const q = new URLSearchParams(window.location.search).get('legal')?.toLowerCase();
+  const target = q || path;
+  if (target.includes('privacy')) return 'privacy';
+  if (target.includes('refund')) return 'refund';
+  if (target.includes('terms')) return 'terms';
+  return null;
+}
 
 function sanitizeLeaderboardPayload(raw: any): LeaderboardData {
   const cleanList = (list: any) =>
@@ -75,14 +91,6 @@ function sanitizeLeaderboardPayload(raw: any): LeaderboardData {
     lastWeek: cleanList(raw?.lastWeek),
     allTime: cleanList(raw?.allTime),
   };
-}
-
-function getLegalTabFromPath(pathname: string): LegalDocTab | null {
-  const clean = pathname.replace(/\/+$/, '').toLowerCase();
-  if (clean === '/terms' || clean === '/terms-of-service') return 'terms';
-  if (clean === '/privacy' || clean === '/privacy-policy') return 'privacy';
-  if (clean === '/refunds' || clean === '/refund-policy') return 'refunds';
-  return null;
 }
 
 export default function App() {
@@ -97,11 +105,11 @@ export default function App() {
     try {
       const saved = sessionStorage.getItem('be_player_name') || localStorage.getItem('be_player_name');
       if (saved) return saved;
-      const generated = `Agent-${Math.floor(Math.random() * 900 + 100)}`;
+      const generated = `Warrior-${Math.floor(Math.random() * 900 + 100)}`;
       sessionStorage.setItem('be_player_name', generated);
       return generated;
     } catch {
-      return `Agent-${Math.floor(Math.random() * 900 + 100)}`;
+      return `Warrior-${Math.floor(Math.random() * 900 + 100)}`;
     }
   });
   const [currentHeroId, setCurrentHeroId] = useState<HeroId>(() => {
@@ -135,6 +143,8 @@ export default function App() {
   const [equippedLoadout, setEquippedLoadout] = useState<{ weaponId: WeaponId; effectId: EffectId }>(() =>
     getEquippedLoadout()
   );
+  const [isSkillsOpen, setIsSkillsOpen] = useState<boolean>(false);
+  const [equippedSkills, setEquippedSkills] = useState<CombatSkillId[]>(() => getProgression().equippedSkills || []);
 
   // Persistent Async Leaderboard & Debrief Sync
   const [leaderboardData, setLeaderboardData] = useState<LeaderboardData>(() => getLeaderboardData() || INITIAL_LEADERBOARD_DATA);
@@ -169,7 +179,13 @@ export default function App() {
     gameMode: GameMode;
     roomId?: string;
     team?: TeamId;
+    botCount?: number;
+    maxPlayers?: number;
+    isPrivate?: boolean;
+    roomName?: string;
   } | null>(null);
+  const [spectatedPlayerId, setSpectatedPlayerId] = useState<string | null>(null);
+  const [loadoutLockNotice, setLoadoutLockNotice] = useState<string | null>(null);
   const [matchModeType, setMatchModeType] = useState<'solo' | 'multiplayer'>('solo');
   const [pingMs, setPingMs] = useState<number>(0);
 
@@ -184,10 +200,24 @@ export default function App() {
   const [isLeaderboardOpen, setIsLeaderboardOpen] = useState<boolean>(false);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [isScoreboardOpen, setIsScoreboardOpen] = useState<boolean>(false);
-  const [standaloneLegalTab, setStandaloneLegalTab] = useState<LegalDocTab | null>(() =>
-    typeof window !== 'undefined' ? getLegalTabFromPath(window.location.pathname) : null
-  );
-  const [legalModalTab, setLegalModalTab] = useState<LegalDocTab | null>(null);
+  const [isBugReportOpen, setIsBugReportOpen] = useState<boolean>(false);
+  const [legalTab, setLegalTab] = useState<LegalTab | null>(() => detectInitialLegalTab());
+
+  const openLegalTab = useCallback((tab: LegalTab) => {
+    setLegalTab(tab);
+    try {
+      window.history.replaceState(null, '', `/${tab}`);
+    } catch {}
+  }, []);
+
+  const closeLegalModal = useCallback(() => {
+    setLegalTab(null);
+    try {
+      if (['/terms', '/privacy', '/refund'].includes(window.location.pathname.toLowerCase())) {
+        window.history.replaceState(null, '', '/');
+      }
+    } catch {}
+  }, []);
 
   // Refs for 60fps engine loop & latest auth/multiplayer state
   const playerNameRef = useRef<string>(playerName);
@@ -207,6 +237,22 @@ export default function App() {
   const mousePos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const touchMove = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const touchAimAngle = useRef<number | null>(null);
+  const spectatedPlayerIdRef = useRef<string | null>(null);
+  const lockNoticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    spectatedPlayerIdRef.current = spectatedPlayerId;
+  }, [spectatedPlayerId]);
+
+  const triggerLockNotice = useCallback((message: string) => {
+    setLoadoutLockNotice(message);
+    if (lockNoticeTimerRef.current) {
+      window.clearTimeout(lockNoticeTimerRef.current);
+    }
+    lockNoticeTimerRef.current = window.setTimeout(() => {
+      setLoadoutLockNotice(null);
+    }, 3200);
+  }, []);
 
   useEffect(() => {
     playerNameRef.current = playerName;
@@ -256,51 +302,42 @@ export default function App() {
   }, [fetchLeaderboard, playerName]);
 
   useEffect(() => {
-    const onPopState = () => {
-      const tabFromUrl = getLegalTabFromPath(window.location.pathname);
-      setStandaloneLegalTab(tabFromUrl);
-      if (!tabFromUrl) {
-        setLegalModalTab(null);
-      }
-    };
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, []);
-
-  const openLegalPage = useCallback((tab: LegalDocTab) => {
-    setLegalModalTab(tab);
-    try {
-      window.history.pushState({}, '', LEGAL_DOCUMENTS[tab].path);
-    } catch {}
-  }, []);
-
-  const closeLegalPage = useCallback(() => {
-    setLegalModalTab(null);
-    setStandaloneLegalTab(null);
-    try {
-      if (getLegalTabFromPath(window.location.pathname)) {
-        window.history.pushState({}, '', '/');
-      }
-    } catch {}
+    return subscribeProgression(() => {
+      setEquippedSkills(getProgression().equippedSkills || []);
+      setPlayerCoins(getPlayerCoins());
+    });
   }, []);
 
   const isAnyOverlayOpen =
     isSatOpen ||
     isCalibrationModalOpen ||
     isShopOpen ||
+    isSkillsOpen ||
     isLeaderboardOpen ||
     isAuthModalOpen ||
     isHeroSelectOpen ||
     isScoreboardOpen ||
     isOnboardingOpen ||
+    isBugReportOpen ||
+    Boolean(legalTab) ||
     showLastWeekWinners ||
-    Boolean(legalModalTab) ||
     Boolean(matchSummary);
 
   useEffect(() => {
     isPausedRef.current = isAnyOverlayOpen;
     matchModeTypeRef.current = matchModeType;
   }, [isAnyOverlayOpen, matchModeType]);
+
+  useEffect(() => {
+    setMonitoringMatchContext({
+      callsign: playerName,
+      matchType: hasJoined ? matchModeType : 'menu',
+      mode: gameMode,
+      mapId,
+      heroId: currentHeroId,
+      roomId,
+    });
+  }, [hasJoined, matchModeType, gameMode, mapId, currentHeroId, roomId, playerName]);
 
   // Lock document scrolling ONLY during active unpaused arena combat so pause menus & modals scroll cleanly on mobile
   useEffect(() => {
@@ -350,13 +387,13 @@ export default function App() {
         setPlayerCoins(updatedCoins);
       }
 
-      // Enforce PIN-verified operative callsign before submitting to Leaderboard
+      // Enforce PIN-verified Obara Warrior Name before submitting to Leaderboard
       if (!token || !verifiedCallsign) {
         pendingRunRef.current = { summary, heroUsed, activeRoomId };
         setRequiresAuthToRank(true);
         setSyncedRank(null);
         setIsSyncingScore(false);
-        setSyncStatusText('Set a Callsign + PIN to post to Leaderboard');
+        setSyncStatusText('Set an Obara Warrior Name + PIN to post to Leaderboard');
         return;
       }
 
@@ -441,15 +478,19 @@ export default function App() {
       team?: TeamId;
       heroId?: HeroId;
       playerNameOverride?: string;
+      botCount?: number;
+      maxPlayers?: number;
     }) => {
       requestLandscapeMode().catch(() => {});
 
-      const activeName = (config.playerNameOverride || playerNameRef.current || 'Agent').trim().slice(0, 16);
+      const activeName = (config.playerNameOverride || playerNameRef.current || 'Warrior').trim().slice(0, 16);
       const activeHero = config.heroId || currentHeroIdRef.current || 'assault';
       const activeRoom = config.roomId || `solo-${config.gameMode}`;
       const loadout = getEquippedLoadout();
       const turretStock = getTurretInventory();
-      const equippedCosmetics = getProgression().equipped;
+      const prog = getProgression();
+      const equippedCosmetics = prog.equipped;
+      const activeSkills = (prog.equippedSkills || []).slice(0, 2);
 
       setPlayerName(activeName);
       setCurrentHeroId(activeHero);
@@ -460,6 +501,7 @@ export default function App() {
       setLastKillEvent(null);
       setActiveStreakEvent(null);
       setSyncedRank(null);
+      setSpectatedPlayerId(null);
       setIsScoreboardOpen(false);
       setShowDeployModal(false);
 
@@ -475,7 +517,10 @@ export default function App() {
           turretCount: turretStock,
           skinId: equippedCosmetics.skinId,
           trailId: equippedCosmetics.trailId,
+          skills: activeSkills,
           roomId: activeRoom,
+          botCount: config.botCount,
+          maxPlayers: config.maxPlayers,
         },
         {
           onKill: (kill) => {
@@ -578,7 +623,7 @@ export default function App() {
       bushesRef.current = payload.bushes;
       matchModeTypeRef.current = 'multiplayer';
 
-      const activeName = (playerNameRef.current || 'OPERATIVE').trim().slice(0, 16);
+      const activeName = (playerNameRef.current || 'WARRIOR').trim().slice(0, 16);
       const activeRoom = payload.roomId;
 
       setMatchModeType('multiplayer');
@@ -595,6 +640,7 @@ export default function App() {
       setLastKillEvent(null);
       setActiveStreakEvent(null);
       setSyncedRank(null);
+      setSpectatedPlayerId(null);
       setIsScoreboardOpen(false);
       setHasJoined(true);
 
@@ -667,6 +713,33 @@ export default function App() {
             rendererRef.current?.addExplosion(msg.x, msg.y, 150);
           } else if (msg.type === 'pong' && typeof msg.clientTime === 'number') {
             setPingMs(Math.max(1, Math.round(Date.now() - msg.clientTime)));
+          } else if (msg.type === 'map_transition') {
+            if (Array.isArray(msg.walls)) {
+              wallsRef.current = msg.walls;
+              setWalls(msg.walls);
+            }
+            if (Array.isArray(msg.bushes)) {
+              bushesRef.current = msg.bushes;
+              setBushes(msg.bushes);
+            }
+            if (msg.mapId) setMapId(msg.mapId);
+            setSpectatedPlayerId(null);
+          } else if (msg.type === 'match_started' && msg.world) {
+            remoteWorldRef.current = msg.world;
+            worldStateRef.current = msg.world;
+            if (Array.isArray(msg.walls)) {
+              wallsRef.current = msg.walls;
+              setWalls(msg.walls);
+            }
+            if (Array.isArray(msg.bushes)) {
+              bushesRef.current = msg.bushes;
+              setBushes(msg.bushes);
+            }
+            if (msg.mapId) setMapId(msg.mapId);
+            if (msg.gameMode) setGameMode(msg.gameMode);
+            setMatchSummary(null);
+            setLastKillEvent(null);
+            setSpectatedPlayerId(null);
           } else if (msg.type === 'match_ended' && msg.summary) {
             setMatchSummary(msg.summary);
             syncMatchScoreToLeaderboard(msg.summary, activeName, currentHeroIdRef.current, activeRoom);
@@ -708,19 +781,35 @@ export default function App() {
     setMatchSummary(null);
     setLastKillEvent(null);
     setActiveStreakEvent(null);
+    setSpectatedPlayerId(null);
+    setLoadoutLockNotice(null);
     fetchLeaderboard();
   }, [fetchLeaderboard]);
 
-  const handleSelectHero = useCallback((heroId: HeroId) => {
-    setCurrentHeroId(heroId);
-    try {
-      localStorage.setItem('be_hero_id', heroId);
-    } catch {}
-    engineRef.current?.selectHero(heroId);
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: 'select_hero', heroId }));
-    }
-  }, []);
+  const handleSelectHero = useCallback(
+    (heroId: HeroId) => {
+      const localP = worldStateRef.current?.players?.[playerIdRef.current];
+      const lockedAlive =
+        hasJoined && Boolean(localP?.isAlive) && worldStateRef.current?.phase === 'playing';
+
+      engineRef.current?.selectHero(heroId);
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'select_hero', heroId }));
+      }
+
+      if (lockedAlive) {
+        const nextName = HERO_DEFINITIONS[heroId]?.name || heroId;
+        triggerLockNotice(`Warrior locked while alive — ${nextName} queued for next respawn.`);
+        return;
+      }
+
+      setCurrentHeroId(heroId);
+      try {
+        localStorage.setItem('be_hero_id', heroId);
+      } catch {}
+    },
+    [hasJoined, triggerLockNotice]
+  );
 
   const handleUseAbility = useCallback(() => {
     if (matchModeTypeRef.current === 'multiplayer') {
@@ -790,15 +879,83 @@ export default function App() {
   }, []);
 
   const handleEquipChange = (weaponId: WeaponId, effectId: EffectId) => {
-    setEquippedLoadout({ weaponId, effectId });
-    saveEquippedLoadout(weaponId, effectId);
+    const localP = worldStateRef.current?.players?.[playerIdRef.current];
+    const lockedAlive =
+      hasJoined && Boolean(localP?.isAlive) && worldStateRef.current?.phase === 'playing';
+
     engineRef.current?.equipLoadout(weaponId, effectId);
+    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ type: 'equip_loadout', weaponId, effectId }));
+    }
+    saveEquippedLoadout(weaponId, effectId);
+
+    if (lockedAlive) {
+      triggerLockNotice('Loadout locked while alive — weapon queued for next respawn!');
+      return;
+    }
+
+    setEquippedLoadout({ weaponId, effectId });
   };
 
   const handleTurretBuy = (newCount: number) => {
     setTurretInventoryState(newCount);
     setPlayerCoins(getPlayerCoins());
     engineRef.current?.setTurrets(newCount);
+  };
+
+  const handleSkillsChanged = useCallback(
+    (nextSkills: CombatSkillId[], updatedCoins?: number) => {
+      setEquippedSkills(nextSkills);
+      if (typeof updatedCoins === 'number') {
+        setPlayerCoins(updatedCoins);
+      }
+      const localP = worldStateRef.current?.players?.[playerIdRef.current];
+      const lockedAlive =
+        hasJoined && Boolean(localP?.isAlive) && worldStateRef.current?.phase === 'playing';
+
+      engineRef.current?.equipSkills(nextSkills);
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: 'equip_skills', skills: nextSkills }));
+      }
+      if (lockedAlive) {
+        triggerLockNotice('Combat skills locked while alive — queued for next respawn!');
+      }
+    },
+    [hasJoined, triggerLockNotice]
+  );
+
+  // Ref for centralized Escape / P modal stack so keydown listener stays cleanly bound
+  const modalEscStateRef = useRef({
+    isSkillsOpen: false,
+    isCalibrationModalOpen: false,
+    isShopOpen: false,
+    isHeroSelectOpen: false,
+    isScoreboardOpen: false,
+    isLeaderboardOpen: false,
+    isAuthModalOpen: false,
+    isOnboardingOpen: false,
+    isBugReportOpen: false,
+    hasLegalTab: false,
+    showLastWeekWinners: false,
+    hasJoined: false,
+    hasMatchSummary: false,
+    closeLegalModal: () => {},
+  });
+  modalEscStateRef.current = {
+    isSkillsOpen,
+    isCalibrationModalOpen,
+    isShopOpen,
+    isHeroSelectOpen,
+    isScoreboardOpen,
+    isLeaderboardOpen,
+    isAuthModalOpen,
+    isOnboardingOpen,
+    isBugReportOpen,
+    hasLegalTab: Boolean(legalTab),
+    showLastWeekWinners,
+    hasJoined,
+    hasMatchSummary: Boolean(matchSummary),
+    closeLegalModal,
   };
 
   // Keyboard & Mouse Listeners
@@ -813,10 +970,38 @@ export default function App() {
       }
 
       if (e.key === 'Escape') {
-        setIsScoreboardOpen(false);
-        setIsHeroSelectOpen(false);
-        setIsShopOpen(false);
+        e.preventDefault();
+        const s = modalEscStateRef.current;
+        if (s.isSkillsOpen) { setIsSkillsOpen(false); return; }
+        if (s.isCalibrationModalOpen) { setIsCalibrationModalOpen(false); return; }
+        if (s.isShopOpen) { setIsShopOpen(false); return; }
+        if (s.isHeroSelectOpen) { setIsHeroSelectOpen(false); return; }
+        if (s.isScoreboardOpen) { setIsScoreboardOpen(false); return; }
+        if (s.isLeaderboardOpen) { setIsLeaderboardOpen(false); return; }
+        if (s.isAuthModalOpen) { setIsAuthModalOpen(false); return; }
+        if (s.isOnboardingOpen) { setIsOnboardingOpen(false); return; }
+        if (s.isBugReportOpen) { setIsBugReportOpen(false); return; }
+        if (s.hasLegalTab) { s.closeLegalModal(); return; }
+        if (s.showLastWeekWinners) { setShowLastWeekWinners(false); return; }
+        if (s.hasJoined && !s.hasMatchSummary) {
+          setIsSatOpen((prev) => !prev);
+        }
         return;
+      }
+
+      if (e.key === 'p' || e.key === 'P') {
+        const s = modalEscStateRef.current;
+        if (
+          s.hasJoined &&
+          !s.hasMatchSummary &&
+          !s.isSkillsOpen &&
+          !s.isShopOpen &&
+          !s.isAuthModalOpen &&
+          !s.isCalibrationModalOpen
+        ) {
+          setIsSatOpen((prev) => !prev);
+          return;
+        }
       }
 
       keysPressed.current[e.key.toLowerCase()] = true;
@@ -933,6 +1118,17 @@ export default function App() {
         if (now - lastHudSync >= 60) {
           lastHudSync = now;
           setWorldState(latestWorld);
+          if (localPlayer?.isAlive) {
+            if (localPlayer.heroId && localPlayer.heroId !== currentHeroIdRef.current) {
+              setCurrentHeroId(localPlayer.heroId);
+            }
+            if (spectatedPlayerIdRef.current) {
+              setSpectatedPlayerId(null);
+            }
+          }
+          if (latestWorld.phase === 'countdown' || latestWorld.phase === 'playing') {
+            setMatchSummary((prev) => (prev ? null : prev));
+          }
         }
 
         if (rendererRef.current) {
@@ -949,8 +1145,13 @@ export default function App() {
             isRadarActive,
             latestWorld.turrets,
             latestWorld.safeZone,
+            spectatedPlayerIdRef.current || undefined,
+            latestWorld.grenades,
             undefined,
-            latestWorld.grenades
+            latestWorld.captureZones || [],
+            latestWorld.companions || [],
+            latestWorld.searchDestroy,
+            latestWorld.gameMode || gameMode
           );
         }
         return;
@@ -998,6 +1199,14 @@ export default function App() {
       if (now - lastHudSync >= 60) {
         lastHudSync = now;
         setWorldState(latestWorld);
+        if (localPlayer?.isAlive) {
+          if (localPlayer.heroId && localPlayer.heroId !== currentHeroIdRef.current) {
+            setCurrentHeroId(localPlayer.heroId);
+          }
+          if (spectatedPlayerIdRef.current) {
+            setSpectatedPlayerId(null);
+          }
+        }
       }
 
       if (rendererRef.current) {
@@ -1014,34 +1223,67 @@ export default function App() {
           isRadarActive,
           latestWorld.turrets,
           latestWorld.safeZone,
+          spectatedPlayerIdRef.current || undefined,
+          latestWorld.grenades,
           undefined,
-          latestWorld.grenades
+          latestWorld.captureZones || [],
+          latestWorld.companions || [],
+          latestWorld.searchDestroy,
+          latestWorld.gameMode || gameMode
         );
       }
     };
 
     animId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(animId);
-  }, [hasJoined]);
+  }, [hasJoined, gameMode]);
 
   const activeHero = HERO_DEFINITIONS[currentHeroId] || HERO_DEFINITIONS.assault;
   const localPlayerState = worldState?.players[playerId];
-
-  if (standaloneLegalTab && !hasJoined) {
-    return (
-      <LegalModal
-        standalone
-        activeTab={standaloneLegalTab}
-        onChangeTab={(nextTab) => {
-          setStandaloneLegalTab(nextTab);
-          try {
-            window.history.replaceState({}, '', LEGAL_DOCUMENTS[nextTab].path);
-          } catch {}
-        }}
-        onClose={closeLegalPage}
-      />
+  const effectiveMode = worldState?.gameMode || gameMode;
+  const isSpectatorMode = Boolean(
+    hasJoined &&
+      localPlayerState &&
+      !localPlayerState.isAlive &&
+      (effectiveMode === 'br' || effectiveMode === 'search_and_destroy')
+  );
+  const spectatablePlayers = React.useMemo(() => {
+    if (!worldState || !localPlayerState) return [];
+    const list = (Object.values(worldState.players) as PlayerState[]).filter(
+      (p) => p.isAlive && p.id !== localPlayerState.id
     );
-  }
+    if (effectiveMode === 'search_and_destroy' || isTeamGameMode(effectiveMode)) {
+      return list.filter((p) => areTeammates(localPlayerState, p, effectiveMode));
+    }
+    return list;
+  }, [worldState, localPlayerState, effectiveMode]);
+
+  const activeSpectatedPlayer = React.useMemo(() => {
+    if (!isSpectatorMode) return null;
+    if (spectatedPlayerId && worldState?.players[spectatedPlayerId]?.isAlive) {
+      return worldState.players[spectatedPlayerId];
+    }
+    return spectatablePlayers[0] || null;
+  }, [isSpectatorMode, spectatedPlayerId, worldState, spectatablePlayers]);
+
+  const cycleSpectateTarget = useCallback(
+    (dir: 1 | -1) => {
+      if (spectatablePlayers.length === 0) {
+        setSpectatedPlayerId(null);
+        return;
+      }
+      const curIdx = spectatedPlayerId
+        ? spectatablePlayers.findIndex((p) => p.id === spectatedPlayerId)
+        : 0;
+      const nextIdx = (Math.max(0, curIdx) + dir + spectatablePlayers.length) % spectatablePlayers.length;
+      setSpectatedPlayerId(spectatablePlayers[nextIdx].id);
+    },
+    [spectatablePlayers, spectatedPlayerId]
+  );
+
+  const isLockedAlive = Boolean(
+    hasJoined && localPlayerState?.isAlive && worldState?.phase === 'playing'
+  );
 
   return (
     <div
@@ -1085,14 +1327,25 @@ export default function App() {
           ping={pingMs}
           roomId={roomId}
           isMuted={isMuted}
-          gameMode={worldState?.gameMode || gameMode}
+          gameMode={effectiveMode}
+          phase={worldState?.phase}
+          phaseEndsAt={worldState?.phaseEndsAt}
           teamScores={worldState?.teamScores}
+          teamLives={worldState?.teamLives}
+          captureZones={worldState?.captureZones}
+          searchDestroy={worldState?.searchDestroy}
+          loadoutLockNotice={loadoutLockNotice}
           enableBots={true}
           turretInventory={localPlayerState?.turretInventory ?? turretInventory}
           playerCoins={playerCoins}
           coinsEarnedMatch={matchSummary?.coinsAwarded || 0}
           safeZone={worldState?.safeZone}
           matchTimeRemaining={worldState?.matchTimeRemaining}
+          maxServerCapacity={worldState?.maxServerCapacity || 8}
+          isSpectator={isSpectatorMode}
+          spectatedPlayer={activeSpectatedPlayer}
+          onNextSpectate={() => cycleSpectateTarget(1)}
+          onPrevSpectate={() => cycleSpectateTarget(-1)}
           sectorMmoInfo={worldState?.sectorMmoInfo}
           isMultiplayer={matchModeType === 'multiplayer'}
           isSatOpen={isSatOpen}
@@ -1109,9 +1362,12 @@ export default function App() {
           onDeployTurret={handleDeployTurret}
           onThrowGrenade={handleThrowGrenade}
           onOpenShop={() => setIsShopOpen(true)}
+          onOpenSkills={() => setIsSkillsOpen(true)}
+          equippedSkillsCount={equippedSkills.length}
           onReturnToMenu={handleReturnToMenu}
           onOpenCalibration={() => setIsCalibrationModalOpen(true)}
           onOpenHowToPlay={() => setIsOnboardingOpen(true)}
+          onOpenBugReport={() => setIsBugReportOpen(true)}
         />
       )}
 
@@ -1122,8 +1378,12 @@ export default function App() {
           players={worldState?.players || {}}
           walls={walls}
           soundEchoes={worldState?.soundEchoes || []}
-          gameMode={worldState?.gameMode || gameMode}
+          gameMode={effectiveMode}
           teamScores={worldState?.teamScores}
+          teamLives={worldState?.teamLives}
+          captureZones={worldState?.captureZones}
+          companions={worldState?.companions}
+          searchDestroy={worldState?.searchDestroy}
           radarActive={localPlayerState?.abilityActive?.type === 'scan'}
           safeZone={worldState?.safeZone}
           turrets={worldState?.turrets}
@@ -1141,12 +1401,12 @@ export default function App() {
           lastKillEvent={lastKillEvent}
           selectedHeroId={currentHeroId}
           onSelectHero={handleSelectHero}
-          gameMode={worldState?.gameMode || gameMode}
+          gameMode={effectiveMode}
           onReturnToMenu={handleReturnToMenu}
         />
       )}
 
-      {/* Solo Match Debrief & Async Leaderboard Sync Modal */}
+      {/* Solo / Multiplayer Match Debrief & Auto-Rotate Modal */}
       {hasJoined && matchSummary && (
         <MatchEndVoteModal
           localPlayer={localPlayerState || null}
@@ -1157,6 +1417,8 @@ export default function App() {
           requiresAuthToRank={requiresAuthToRank}
           onOpenAuthModal={() => setIsAuthModalOpen(true)}
           leaderboardData={leaderboardData}
+          isMultiplayer={matchModeType === 'multiplayer'}
+          phaseEndsAt={worldState?.phaseEndsAt}
           onDeployNext={(nextMap, nextMode) =>
             startSoloMatch({
               mapId: nextMap,
@@ -1189,10 +1451,12 @@ export default function App() {
         />
       )}
 
-      {/* Hero Selection Modal */}
+      {/* Warrior Selection Modal */}
       {isHeroSelectOpen && (
         <HeroSelectModal
           currentHeroId={currentHeroId}
+          pendingHeroId={localPlayerState?.pendingHeroId}
+          isLockedAlive={isLockedAlive}
           onSelectHero={handleSelectHero}
           onClose={() => setIsHeroSelectOpen(false)}
         />
@@ -1211,9 +1475,17 @@ export default function App() {
           onEquipChange={handleEquipChange}
           onTurretBuy={handleTurretBuy}
           onCosmeticChange={() => setPlayerCoins(getPlayerCoins())}
-          onOpenLegal={openLegalPage}
+          onOpenLegal={openLegalTab}
         />
       )}
+
+      {/* Equippable Combat Skills & Playstyle Loadout */}
+      <SkillsModal
+        isOpen={isSkillsOpen}
+        onClose={() => setIsSkillsOpen(false)}
+        isLockedAlive={isLockedAlive}
+        onSkillsChanged={handleSkillsChanged}
+      />
 
       {/* Arena Scoreboard Modal */}
       {hasJoined && (
@@ -1222,10 +1494,18 @@ export default function App() {
           onClose={() => setIsScoreboardOpen(false)}
           players={worldState?.players || {}}
           localPlayerId={playerId}
-          gameMode={worldState?.gameMode || gameMode}
+          gameMode={effectiveMode}
           teamScores={worldState?.teamScores}
+          teamLives={worldState?.teamLives}
+          searchDestroy={worldState?.searchDestroy}
           roomId={roomId}
-          maxCapacity={6}
+          maxCapacity={worldState?.maxServerCapacity || 8}
+          isSpectator={isSpectatorMode}
+          spectatedPlayerId={activeSpectatedPlayer?.id || spectatedPlayerId}
+          onSpectatePlayer={(pid) => {
+            setSpectatedPlayerId(pid);
+            setIsScoreboardOpen(false);
+          }}
         />
       )}
 
@@ -1255,6 +1535,8 @@ export default function App() {
             isRefreshingLeaderboard={isRefreshingLeaderboard}
             onOpenCustomLobby={() => setShowDeployModal(true)}
             onOpenShop={() => setIsShopOpen(true)}
+            onOpenSkills={() => setIsSkillsOpen(true)}
+            equippedSkillsCount={equippedSkills.length}
             onOpenLastWeekWinners={() => setShowLastWeekWinners(true)}
             onOpenAuthModal={() => setIsAuthModalOpen(true)}
             isAuthenticated={Boolean(authToken && authenticatedCallsign)}
@@ -1262,7 +1544,8 @@ export default function App() {
             controlsConfig={controlsConfig}
             onChangeControlsConfig={handleUpdateControlsConfig}
             onOpenOnboarding={() => setIsOnboardingOpen(true)}
-            onOpenLegal={openLegalPage}
+            onOpenBugReport={() => setIsBugReportOpen(true)}
+            onOpenLegal={openLegalTab}
             externalViewRequest={menuViewRequest}
           />
         </div>
@@ -1281,8 +1564,9 @@ export default function App() {
             playerCoins={playerCoins}
             turretCount={turretInventory}
             onOpenShop={() => setIsShopOpen(true)}
+            onOpenSkills={() => setIsSkillsOpen(true)}
             onOpenSettings={() => setShowDeployModal(false)}
-            onJoin={(name, targetRoom, hero, mode, chosenMap, team) => {
+            onJoin={(name, targetRoom, hero, mode, chosenMap, team, customConfig) => {
               setShowDeployModal(false);
               try {
                 sessionStorage.setItem('be_player_name', name);
@@ -1295,6 +1579,8 @@ export default function App() {
                 gameMode: mode,
                 mapId: chosenMap,
                 team,
+                botCount: customConfig?.botCount,
+                maxPlayers: customConfig?.maxPlayers,
               });
             }}
           />
@@ -1413,7 +1699,7 @@ export default function App() {
         }
       />
 
-      {/* Shared Multiplayer Match Lobby & 60s Waiting List */}
+      {/* Shared Multiplayer Match Lobby & 45s Waiting List */}
       <MatchLobbyModal
         isOpen={Boolean(onlineQueueConfig)}
         playerName={playerName}
@@ -1422,6 +1708,10 @@ export default function App() {
         mapId={onlineQueueConfig?.mapId || 'cyber-complex'}
         team={onlineQueueConfig?.team}
         requestedRoomId={onlineQueueConfig?.roomId}
+        botCount={onlineQueueConfig?.botCount}
+        maxPlayers={onlineQueueConfig?.maxPlayers}
+        isPrivate={onlineQueueConfig?.isPrivate}
+        roomName={onlineQueueConfig?.roomName}
         weaponId={equippedLoadout.weaponId}
         effectId={equippedLoadout.effectId}
         turretCount={turretInventory}
@@ -1463,18 +1753,18 @@ export default function App() {
         </div>
       )}
 
-      {legalModalTab && (
-        <LegalModal
-          activeTab={legalModalTab}
-          onChangeTab={(nextTab) => {
-            setLegalModalTab(nextTab);
-            try {
-              window.history.replaceState({}, '', LEGAL_DOCUMENTS[nextTab].path);
-            } catch {}
-          }}
-          onClose={closeLegalPage}
-        />
-      )}
+      <BugReportModal
+        isOpen={isBugReportOpen}
+        onClose={() => setIsBugReportOpen(false)}
+      />
+
+      <LegalModal
+        isOpen={Boolean(legalTab)}
+        activeTab={legalTab || 'terms'}
+        onSelectTab={openLegalTab}
+        onClose={closeLegalModal}
+        onOpenBugReport={() => setIsBugReportOpen(true)}
+      />
 
       {hasJoined && !matchSummary && <OrientationGuard />}
     </div>

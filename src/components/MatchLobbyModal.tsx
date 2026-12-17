@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Users,
   Clock,
-  Bot,
+  Store,
   Copy,
   Check,
   Zap,
@@ -37,11 +37,14 @@ export interface WaitingPlayerSummary {
 
 export interface LiveRoomSummary {
   id: string;
+  name?: string;
   gameMode: GameMode;
   mapId: MapId;
-  status: 'waiting' | 'playing' | 'ended';
+  status: 'waiting' | 'playing' | 'ended' | 'in_progress' | 'break';
   playerCount: number;
   maxPlayers: number;
+  botCount?: number;
+  isPrivate?: boolean;
   secondsRemaining: number;
 }
 
@@ -64,11 +67,15 @@ interface MatchLobbyModalProps {
   mapId: MapId;
   team?: TeamId;
   requestedRoomId?: string;
+  botCount?: number;
+  maxPlayers?: number;
+  isPrivate?: boolean;
+  roomName?: string;
   weaponId: WeaponId;
   effectId: EffectId;
   turretCount: number;
   onCancel: () => void;
-  onFallbackSolo: (cfg: { mapId: MapId; gameMode: GameMode; roomId: string; team?: TeamId }) => void;
+  onFallbackSolo: (cfg: { mapId: MapId; gameMode: GameMode; roomId: string; team?: TeamId; botCount?: number }) => void;
   onMatchStarted: (payload: MultiplayerMatchStartPayload) => void;
 }
 
@@ -80,6 +87,10 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
   mapId,
   team,
   requestedRoomId,
+  botCount,
+  maxPlayers: configuredMaxPlayers = 8,
+  isPrivate = false,
+  roomName,
   weaponId,
   effectId,
   turretCount,
@@ -93,13 +104,14 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
   const [connState, setConnState] = useState<'connecting' | 'waiting' | 'unsupported' | 'error'>('connecting');
   const [errorMsg, setErrorMsg] = useState<string>('');
   const [roomId, setRoomId] = useState<string>(requestedRoomId || '');
-  const [secondsRemaining, setSecondsRemaining] = useState<number>(60);
-  const [maxPlayers, setMaxPlayers] = useState<number>(6);
+  const [secondsRemaining, setSecondsRemaining] = useState<number>(45);
+  const [maxPlayers, setMaxPlayers] = useState<number>(configuredMaxPlayers || 8);
   const [waitingPlayers, setWaitingPlayers] = useState<WaitingPlayerSummary[]>([]);
   const [selectedHero, setSelectedHero] = useState<HeroId>(heroId);
   const [selectedTeam, setSelectedTeam] = useState<TeamId | undefined>(team);
   const [copiedCode, setCopiedCode] = useState<boolean>(false);
   const [activeRooms, setActiveRooms] = useState<LiveRoomSummary[]>([]);
+  const [roomFilterMode, setRoomFilterMode] = useState<string>('all');
   const [customCodeInput, setCustomCodeInput] = useState<string>(requestedRoomId || '');
 
   const connectToQueue = (overrideRoomCode?: string) => {
@@ -122,7 +134,7 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
       if (!opened) {
         setConnState('unsupported');
         setErrorMsg(
-          'Live multiplayer server could not be reached over WebSockets on this host. You can deploy an instant Solo Bot match right now.'
+          'Live multiplayer server could not be reached over WebSockets on this host. You can deploy an instant Solo Arena match right now.'
         );
         try {
           ws.close();
@@ -133,11 +145,15 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
     const ws = new WebSocket(wsUrl);
     wsRef.current = ws;
 
+    const isTeamMode =
+      gameMode === 'tdm' || gameMode === 'tdm_warzone' || gameMode === 'search_and_destroy';
+
     ws.onopen = () => {
       opened = true;
       window.clearTimeout(timeoutId);
       setConnState('waiting');
-      const equippedCosmetics = getProgression().equipped;
+      const prog = getProgression();
+      const equippedCosmetics = prog.equipped;
       ws.send(
         JSON.stringify({
           type: 'join_queue',
@@ -145,13 +161,20 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
           heroId: selectedHero,
           gameMode,
           mapId,
-          team: gameMode === 'tdm' ? selectedTeam || 'alpha' : undefined,
+          team: isTeamMode ? selectedTeam || 'alpha' : undefined,
           roomId: (overrideRoomCode ?? requestedRoomId ?? '').trim(),
           weaponId,
           effectId,
           turretCount,
           skinId: equippedCosmetics.skinId,
           trailId: equippedCosmetics.trailId,
+          skills: (prog.equippedSkills || []).slice(0, 2),
+          customConfig: {
+            roomName,
+            maxPlayers: configuredMaxPlayers,
+            botCount: typeof botCount === 'number' ? botCount : Math.max(0, configuredMaxPlayers - 1),
+            isPrivate,
+          },
         })
       );
     };
@@ -162,8 +185,8 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
         if (msg.type === 'waiting_room_update') {
           setConnState('waiting');
           setRoomId(msg.roomId || '');
-          setSecondsRemaining(typeof msg.secondsRemaining === 'number' ? msg.secondsRemaining : 60);
-          setMaxPlayers(typeof msg.maxPlayers === 'number' ? msg.maxPlayers : 6);
+          setSecondsRemaining(typeof msg.secondsRemaining === 'number' ? msg.secondsRemaining : 45);
+          setMaxPlayers(typeof msg.maxPlayers === 'number' ? msg.maxPlayers : configuredMaxPlayers);
           setWaitingPlayers(Array.isArray(msg.players) ? msg.players : []);
         } else if (msg.type === 'match_started') {
           handedOffRef.current = true;
@@ -189,7 +212,7 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
       if (!handedOffRef.current) {
         setConnState('unsupported');
         setErrorMsg(
-          'WebSocket multiplayer is unavailable on this serverless deployment (use a Node server host like Railway/Render/Fly or play Solo Bot Arena).'
+          'WebSocket multiplayer is unavailable on this serverless deployment (use a Node server host like Railway/Render/Fly or play Solo Arena).'
         );
       }
     };
@@ -202,8 +225,9 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
     };
   };
 
-  const fetchOpenRooms = () => {
-    fetch('/api/rooms')
+  const fetchOpenRooms = (modeFilter: string = roomFilterMode) => {
+    const q = modeFilter && modeFilter !== 'all' ? `?mode=${encodeURIComponent(modeFilter)}` : '';
+    fetch(`/api/rooms${q}`)
       .then((r) => r.json())
       .then((d) => {
         if (Array.isArray(d?.rooms)) {
@@ -229,12 +253,12 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
         if (health && health.websocketSupported === false) {
           setConnState('unsupported');
           setErrorMsg(
-            'This host is running in serverless mode (Vercel), which supports persistent accounts & leaderboards but cannot host live WebSocket match rooms. Deploy on Railway/Render/Fly for live PvP, or launch Solo Bot Arena.'
+            'This host is running in serverless mode (Vercel), which supports persistent accounts & leaderboards but cannot host live WebSocket match rooms. Deploy on Railway/Render/Fly for live PvP, or launch Solo Arena.'
           );
           return;
         }
         connectToQueue(requestedRoomId);
-        fetchOpenRooms();
+        fetchOpenRooms(roomFilterMode);
       })
       .catch(() => {
         if (!cancelled) {
@@ -257,8 +281,12 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
   if (!isOpen) return null;
 
   const mapMeta = MAP_OPTIONS.find((m) => m.id === mapId) || MAP_OPTIONS[0];
-  const emptyBotSlots = Math.max(0, maxPlayers - waitingPlayers.length);
-  const progressPct = Math.max(0, Math.min(100, (secondsRemaining / 60) * 100));
+  const emptyCrewSlots = Math.max(0, maxPlayers - waitingPlayers.length);
+  const progressPct = Math.max(0, Math.min(100, (secondsRemaining / 45) * 100));
+  const isTeamMode =
+    gameMode === 'tdm' || gameMode === 'tdm_warzone' || gameMode === 'search_and_destroy';
+  const availableTeams: TeamId[] =
+    gameMode === 'tdm_warzone' ? ['alpha', 'bravo', 'charlie', 'delta'] : ['alpha', 'bravo'];
 
   const handleUpdatePrefs = (nextHero: HeroId, nextTeam?: TeamId) => {
     setSelectedHero(nextHero);
@@ -268,7 +296,7 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
         JSON.stringify({
           type: 'update_lobby_prefs',
           heroId: nextHero,
-          team: gameMode === 'tdm' ? nextTeam || selectedTeam : undefined,
+          team: isTeamMode ? nextTeam || selectedTeam : undefined,
         })
       );
     }
@@ -358,12 +386,13 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
                       gameMode,
                       roomId: requestedRoomId || `solo-${gameMode}`,
                       team: selectedTeam,
+                      botCount: typeof botCount === 'number' ? botCount : Math.max(1, configuredMaxPlayers - 1),
                     })
                   }
                   className="min-h-[44px] px-4 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-black uppercase text-xs flex items-center gap-2 cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-black" />
-                  <span>Deploy Solo Bot Arena Instead</span>
+                  <span>Deploy Solo Arena Instead</span>
                 </button>
                 <button
                   type="button"
@@ -379,13 +408,13 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
 
           {connState === 'waiting' && (
             <>
-              {/* 60-Second Countdown Card */}
+              {/* Waiting Countdown Card */}
               <div className="bg-slate-900/90 border border-amber-500/40 rounded-xl p-4 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Clock className="w-4 h-4 text-amber-400" />
                     <span className="font-black uppercase text-white text-sm">
-                      Waiting for Operatives ({waitingPlayers.length}/{maxPlayers})
+                      Waiting for Warriors ({waitingPlayers.length}/{maxPlayers})
                     </span>
                   </div>
                   <div className="px-3 py-1 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-300 font-black text-base tabular-nums">
@@ -403,7 +432,7 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
                 <p className="text-[11px] text-slate-400 leading-relaxed">
                   Share Room Code <strong className="text-white">{roomId}</strong> so friends join this exact match.
                   If no additional players join before <strong className="text-amber-300">{secondsRemaining}s</strong> expires,{' '}
-                  <strong className="text-emerald-400">{emptyBotSlots} AI bots</strong> will automatically fill remaining slots and start the combat zone!
+                  <strong className="text-emerald-400">{emptyCrewSlots} Rival Business Crews</strong> will fill open slots and trigger the 8s start countdown!
                 </p>
               </div>
 
@@ -483,14 +512,14 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
                     );
                   })}
 
-                  {Array.from({ length: emptyBotSlots }).map((_, idx) => (
+                  {Array.from({ length: emptyCrewSlots }).map((_, idx) => (
                     <div
-                      key={`bot-slot-${idx}`}
+                      key={`crew-slot-${idx}`}
                       className="bg-slate-950/60 border border-dashed border-slate-800 rounded-lg px-3 py-2.5 flex items-center justify-between gap-2 text-slate-500"
                     >
                       <div className="flex items-center gap-2">
-                        <Bot className="w-4 h-4 text-slate-600" />
-                        <span>Open Seat · Bot Backfill @ 0s</span>
+                        <Store className="w-4 h-4 text-amber-500/60" />
+                        <span>Open Seat · Business Crew @ 0s</span>
                       </div>
                       <span className="text-[9px] text-slate-600 uppercase">STANDBY</span>
                     </div>
@@ -501,7 +530,7 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
               {/* Pre-Match Loadout / Squad Selector */}
               <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-3.5 space-y-3">
                 <div className="text-[10px] uppercase font-bold text-slate-400">
-                  SELECT OPERATIVE CLASS {gameMode === 'tdm' ? '& SQUAD SIDE' : 'WHILE WAITING'}
+                  SELECT WARRIOR CLASS {isTeamMode ? '& SQUAD SIDE' : 'WHILE WAITING'}
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   {(['sniper', 'shotgun', 'assault', 'marksman'] as HeroId[]).map((hId) => {
@@ -518,7 +547,7 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
                             : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
                         }`}
                       >
-                        <div className="font-bold text-xs" style={{ color: active ? h.color : undefined }}>
+                        <div className="font-bold text-xs truncate" style={{ color: active ? h.color : undefined }}>
                           {h.name}
                         </div>
                         <div className="text-[9px] text-slate-500 truncate">{h.weaponName}</div>
@@ -527,59 +556,72 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
                   })}
                 </div>
 
-                {gameMode === 'tdm' && (
-                  <div className="grid grid-cols-2 gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => handleUpdatePrefs(selectedHero, 'alpha')}
-                      className={`min-h-[44px] px-3 py-2 rounded-lg border font-bold text-xs uppercase cursor-pointer ${
-                        selectedTeam === 'alpha'
-                          ? 'bg-sky-950 border-sky-400 text-sky-300'
-                          : 'bg-slate-950 border-slate-800 text-slate-400'
-                      }`}
-                    >
-                      <Shield className="w-3.5 h-3.5 inline mr-1.5" />
-                      Alpha (NW Sector)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleUpdatePrefs(selectedHero, 'bravo')}
-                      className={`min-h-[44px] px-3 py-2 rounded-lg border font-bold text-xs uppercase cursor-pointer ${
-                        selectedTeam === 'bravo'
-                          ? 'bg-rose-950 border-rose-400 text-rose-300'
-                          : 'bg-slate-950 border-slate-800 text-slate-400'
-                      }`}
-                    >
-                      <Shield className="w-3.5 h-3.5 inline mr-1.5" />
-                      Bravo (SE Sector)
-                    </button>
+                {isTeamMode && (
+                  <div className={`grid gap-2 pt-1 ${availableTeams.length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'}`}>
+                    {availableTeams.map((tId) => {
+                      const active = (selectedTeam || 'alpha') === tId;
+                      return (
+                        <button
+                          key={tId}
+                          type="button"
+                          onClick={() => handleUpdatePrefs(selectedHero, tId)}
+                          className={`min-h-[44px] px-3 py-2 rounded-lg border font-bold text-xs uppercase cursor-pointer ${
+                            active
+                              ? 'bg-sky-950 border-amber-400 text-amber-300'
+                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          <Shield className="w-3.5 h-3.5 inline mr-1.5" />
+                          {tId}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>
 
-              {/* Other Active Waiting Rooms */}
-              {activeRooms.length > 0 && (
-                <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2">
-                  <div className="flex items-center justify-between text-[10px] uppercase font-bold text-slate-400">
-                    <span>ACTIVE ONLINE ROOMS</span>
+              {/* Other Active Waiting Rooms with Mode Filters */}
+              <div className="bg-slate-950/70 border border-slate-800 rounded-xl p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] uppercase font-bold text-slate-400">
+                  <span>ACTIVE ONLINE ROOMS</span>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {['all', 'ffa', 'tdm', 'tdm_warzone', 'br', 'search_and_destroy'].map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => {
+                          setRoomFilterMode(f);
+                          fetchOpenRooms(f);
+                        }}
+                        className={`px-2 py-0.5 rounded text-[9px] cursor-pointer ${
+                          roomFilterMode === f ? 'bg-amber-500 text-black font-black' : 'bg-slate-900 text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {f === 'tdm_warzone' ? 'WARZONE' : f === 'search_and_destroy' ? 'S&D' : f.toUpperCase()}
+                      </button>
+                    ))}
                     <button
                       type="button"
-                      onClick={fetchOpenRooms}
-                      className="text-sky-400 hover:underline cursor-pointer"
+                      onClick={() => fetchOpenRooms(roomFilterMode)}
+                      className="text-sky-400 hover:underline cursor-pointer ml-1"
                     >
                       REFRESH
                     </button>
                   </div>
+                </div>
+                {activeRooms.length === 0 ? (
+                  <div className="text-[11px] text-slate-500 py-2">No other public rooms active for this filter.</div>
+                ) : (
                   <div className="space-y-1.5">
-                    {activeRooms.slice(0, 4).map((rm) => (
+                    {activeRooms.slice(0, 5).map((rm) => (
                       <div
                         key={rm.id}
                         className="flex items-center justify-between gap-2 bg-slate-900/80 border border-slate-800 px-3 py-2 rounded-lg"
                       >
                         <div className="min-w-0">
-                          <span className="font-bold text-white">{rm.id}</span>
+                          <span className="font-bold text-white">{rm.name || rm.id}</span>
                           <span className="text-slate-400 ml-2">
-                            {rm.gameMode.toUpperCase()} · {rm.playerCount}/{rm.maxPlayers}
+                            {rm.gameMode.replace(/_/g, ' ').toUpperCase()} · {rm.playerCount}/{rm.maxPlayers}
                           </span>
                         </div>
                         {rm.id !== roomId ? (
@@ -596,8 +638,8 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
                       </div>
                     ))}
                   </div>
-                </div>
-              )}
+                )}
+              </div>
             </>
           )}
         </div>
@@ -619,7 +661,7 @@ export const MatchLobbyModal: React.FC<MatchLobbyModalProps> = ({
               className="min-h-[44px] px-5 py-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-black font-mono font-black text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-[0_0_20px_rgba(245,158,11,0.35)]"
             >
               <Zap className="w-4 h-4 fill-black" />
-              <span>Deploy Now ({emptyBotSlots > 0 ? `Fill ${emptyBotSlots} Bots` : 'Full Room'})</span>
+              <span>Deploy Now ({emptyCrewSlots > 0 ? `Fill ${emptyCrewSlots} Crews` : 'Full Room'})</span>
             </button>
           )}
         </div>
